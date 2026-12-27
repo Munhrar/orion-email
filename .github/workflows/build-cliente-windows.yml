@@ -1,0 +1,194 @@
+name: Build cliente Orion Email Windows (base Betterbird 153)
+
+# Compilação Windows da base Betterbird 153. Disparo manual.
+#
+# Decisões baseadas na documentação (27/12/2026):
+# - Runner windows-2022 (repo público: 4 vCPU, 16 GB RAM, SSD 14 GB
+#   garantidos; na prática a imagem 2022 tem disco D: temporário grande,
+#   ~140 GB livres, enquanto a 2025 perdeu o D: e fica com ~33 GB no C:).
+#   Por isso build em D:\b (curto, sem espaços — caminho longo quebra o
+#   build Mozilla no Windows) e NÃO windows-latest/2025.
+# - Limite de job hospedado: 6 h. timeout 350 min, igual ao Linux.
+# - Windows exige MozillaBuild (start-shell) + Visual Studio com ATL +
+#   Windows SDK. A imagem já traz VS 2022 (com componente VC.ATL),
+#   Mercurial, Rust/rustup, Python, Git; MozillaBuild instalamos aqui.
+# - O mozconfig Windows do Betterbird (153/mozconfig) traz -j16 e um
+#   WIN32_REDIST_DIR fixo apontando para a máquina do autor
+#   (/C/mozilla-source-esr153/.mozbuild/vs/.../VC145.CRT). Ajustamos:
+#   -j3 (16 GB RAM), sem testes/debug, e WIN32_REDIST_DIR recalculado
+#   após o bootstrap (que baixa o toolchain MSVC para .mozbuild/vs).
+# - Packaging no Windows pode falhar sem certificado de assinatura
+#   (aviso do próprio Betterbird). Plano B automático: zipar
+#   obj-*/dist/bin (cliente portátil) e subir como artifact.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-cliente-orion-windows
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mostrar máquina e liberar disco
+        shell: pwsh
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}},@{n='SizeGB';e={[math]::Round(($_.Used+$_.Free)/1GB,1)}}
+          Get-CimInstance Win32_ComputerSystem | Select-Object NumberOfLogicalProcessors,@{n='RAM_GB';e={[math]::Round($_.TotalPhysicalMemory/1GB,1)}}
+          # Caminhos longos: o build Mozilla gera paths >260 chars
+          New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+          git config --global core.longpaths true
+          # Liberar C: do que não usamos (build vai para D:, mas bootstrap
+          # e temp usam C:)
+          foreach ($p in @('C:\Android','C:\Program Files\dotnet','C:\hostedtoolcache\windows\CodeQL')) {
+            if (Test-Path $p) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
+          }
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+
+      - name: Instalar MozillaBuild
+        shell: pwsh
+        run: |
+          $url = 'https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe'
+          Invoke-WebRequest $url -OutFile "$env:TEMP\MozillaBuildSetup.exe"
+          # Instalador NSIS: /S silencioso, /D destino (sem aspas, por último)
+          Start-Process "$env:TEMP\MozillaBuildSetup.exe" -ArgumentList '/S','/D=C:\mozilla-build' -Wait
+          if (-not (Test-Path 'C:\mozilla-build\start-shell.bat')) { throw 'MozillaBuild nao instalou' }
+          Get-ChildItem 'C:\mozilla-build' | Select-Object -ExpandProperty Name
+
+      - name: Verificar Visual Studio, ATL, SDK, hg, rust
+        shell: pwsh
+        run: |
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          & $vswhere -latest -products * -property installationPath
+          & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.ATL -property installationPath
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Componente ATL nao confirmado pelo vswhere' }
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+          hg --version; rustup --version; python --version; git --version
+
+      - name: Baixar patches do Betterbird
+        run: |
+          mkdir -p /d/b && cd /d/b
+          git clone --depth 1 https://github.com/Betterbird/thunderbird-patches.git
+          cp thunderbird-patches/build/build.sh .
+          grep -i rust thunderbird-patches/153/153.sh || true
+          # No Windows o build.sh espera mercurial.ini na pasta de build
+          # e a extensão mq ativa para o hg qpush.
+          cat > mercurial.ini <<'EOF'
+          [extensions]
+          mq =
+          [ui]
+          username = Orion Build <build@orion.local>
+          EOF
+          echo "HGRCPATH=D:\\b\\mercurial.ini" >> "$GITHUB_ENV"
+
+      - name: Baixar fontes e aplicar patches (sem compilar)
+        env:
+          # Ferramentas do MozillaBuild na frente do PATH
+          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
+          MOZILLABUILD: C:\mozilla-build
+        run: |
+          set -o pipefail
+          cd /d/b
+          yes Y | ./build.sh 153 apply 2>&1 | tee apply-orion.log
+          df -h /c /d || true
+
+      - name: Preparar ferramentas (mach bootstrap) e Rust da base 153
+        env:
+          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
+          MOZILLABUILD: C:\mozilla-build
+        run: |
+          set -o pipefail
+          cd /d/b/mozilla-esr153
+          ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop" 2>&1 | tee ../bootstrap-orion.log
+          . ../thunderbird-patches/153/153.sh
+          echo "Rust indicado para a base 153: $RUST_VER"
+          rustup toolchain install "$RUST_VER" || true
+          rustup override set "$RUST_VER" || true
+          rustup target add x86_64-pc-windows-msvc || true
+          df -h /c /d || true
+
+      - name: Compilar base 153 (Windows)
+        env:
+          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
+          MOZILLABUILD: C:\mozilla-build
+        run: |
+          set -o pipefail
+          cd /d/b
+          # mozconfig do WINDOWS, explicitamente (arquivo "mozconfig" puro).
+          cp thunderbird-patches/153/mozconfig mozilla-esr153/mozconfig
+          # Ajustes para a máquina gratuita (4 vCPU, 16 GB RAM):
+          sed -i '/--enable-tests/d' mozilla-esr153/mozconfig
+          sed -i 's/MOZ_MAKE_FLAGS="-j16"/MOZ_MAKE_FLAGS="-j3"/' mozilla-esr153/mozconfig
+          {
+            echo 'ac_add_options --disable-tests'
+            echo 'ac_add_options --disable-debug-symbols'
+          } >> mozilla-esr153/mozconfig
+          # WIN32_REDIST_DIR do mozconfig aponta para a máquina do autor.
+          # Recalcular: procurar o CRT baixado pelo bootstrap em .mozbuild
+          # (ou, se não houver, o do Visual Studio instalado).
+          CRT=$(find mozilla-esr153/.mozbuild "$HOME/.mozbuild" -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1)
+          if [ -z "$CRT" ]; then
+            CRT=$(find '/c/Program Files/Microsoft Visual Studio' -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1)
+          fi
+          echo "CRT encontrado: $CRT"
+          if [ -n "$CRT" ]; then
+            CRT_WIN=$(echo "$CRT" | sed 's|^/c/|/C/|; s|^/d/|/D/|')
+            sed -i "s|^export WIN32_REDIST_DIR=.*|export WIN32_REDIST_DIR=$CRT_WIN|" mozilla-esr153/mozconfig
+          else
+            echo "AVISO: CRT nao encontrado; removendo WIN32_REDIST_DIR fixo"
+            sed -i '/^export WIN32_REDIST_DIR=/d' mozilla-esr153/mozconfig
+          fi
+          # Trava: alvo tem que ser Windows nesta máquina.
+          grep -q 'x86_64-pc-windows-msvc' mozilla-esr153/mozconfig || { echo "ERRO: mozconfig sem alvo Windows"; exit 1; }
+          echo "=== mozconfig usado ==="
+          cat mozilla-esr153/mozconfig
+          cd mozilla-esr153
+          ./mach configure 2>&1 | tee ../build-orion.log
+          ./mach build 2>&1 | tee -a ../build-orion.log
+          df -h /c /d || true
+
+      - name: Empacotar (instalador; plano B portátil sem assinatura)
+        env:
+          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
+          MOZILLABUILD: C:\mozilla-build
+        run: |
+          cd /d/b/mozilla-esr153
+          # mach package pode falhar sem certificado de assinatura
+          # (aviso do Betterbird). Não derrubar o job por isso.
+          ./mach package 2>&1 | tee -a ../build-orion.log || echo "AVISO: mach package falhou (assinatura?)"
+          mkdir -p /d/b/saida
+          # Instalador, se gerado
+          cp obj-x86_64-pc-windows-msvc/dist/install/sea/*.installer.exe /d/b/saida/ 2>/dev/null || true
+          cp obj-x86_64-pc-windows-msvc/dist/*.zip /d/b/saida/ 2>/dev/null || true
+          # Plano B garantido: cliente portátil a partir de dist/bin
+          if [ -d obj-x86_64-pc-windows-msvc/dist/bin ]; then
+            (cd obj-x86_64-pc-windows-msvc/dist && 7z a -tzip /d/b/saida/orion-email-windows-portatil.zip bin >/dev/null) || \
+            (cd obj-x86_64-pc-windows-msvc/dist && powershell -Command "Compress-Archive -Path bin -DestinationPath D:\b\saida\orion-email-windows-portatil.zip -Force")
+          fi
+          ls -lh /d/b/saida/
+
+      - name: Guardar pacote Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: orion-email-windows
+          path: D:\b\saida\*
+          if-no-files-found: warn
+
+      - name: Guardar logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-compilacao-orion-windows
+          path: |
+            D:\b\apply-orion.log
+            D:\b\bootstrap-orion.log
+            D:\b\build-orion.log
+          if-no-files-found: ignore
