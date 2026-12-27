@@ -28,7 +28,7 @@ jobs:
       - name: Compilar base 153
         run: |
           cd build
-          ./build.sh 153
+          yes | ./build.sh 153
       - name: Guardar pacote gerado
         uses: actions/upload-artifact@v4
         with:
