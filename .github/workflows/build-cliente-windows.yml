@@ -91,20 +91,21 @@ jobs:
 
       - name: Baixar fontes e aplicar patches (sem compilar)
         env:
-          # Ferramentas do MozillaBuild na frente do PATH
-          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
+          # PATH do sistema preservado (hg/rustup/7z); MozillaBuild entra via export no run
           MOZILLABUILD: C:\mozilla-build
         run: |
+          export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
           cd /d/b
+          which hg git python3 || true
           yes Y | ./build.sh 153 apply 2>&1 | tee apply-orion.log
           df -h /c /d || true
 
       - name: Preparar ferramentas (mach bootstrap) e Rust da base 153
         env:
-          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
           MOZILLABUILD: C:\mozilla-build
         run: |
+          export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
           cd /d/b/mozilla-esr153
           ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop" 2>&1 | tee ../bootstrap-orion.log
@@ -117,9 +118,9 @@ jobs:
 
       - name: Compilar base 153 (Windows)
         env:
-          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
           MOZILLABUILD: C:\mozilla-build
         run: |
+          export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
           cd /d/b
           # mozconfig do WINDOWS, explicitamente (arquivo "mozconfig" puro).
@@ -157,9 +158,9 @@ jobs:
 
       - name: Empacotar (instalador; plano B portátil sem assinatura)
         env:
-          PATH: C:\mozilla-build\msys2\usr\bin;C:\mozilla-build\python3;C:\mozilla-build\hg;C:\Program Files\Git\cmd;C:\Program Files\Git\usr\bin;${{ env.PATH }}
           MOZILLABUILD: C:\mozilla-build
         run: |
+          export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           cd /d/b/mozilla-esr153
           # mach package pode falhar sem certificado de assinatura
           # (aviso do Betterbird). Não derrubar o job por isso.
