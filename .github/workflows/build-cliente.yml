@@ -9,6 +9,18 @@ name: Build cliente Orion Email (base Betterbird 153)
 # Agora o processo: libera disco removendo ferramentas que não usamos,
 # cria swap, separa baixar/aplicar patches de compilar (para o log mostrar
 # onde parou) e limita o paralelismo para não estourar a memória.
+#
+# Correção de 27/12/2026 (execução nº 5): ela falhou em 13 s com
+# "Cannot find a Visual C++ install for e.g. ATL headers" porque o
+# mozconfig usado era o do Windows (--target=x86_64-pc-windows-msvc).
+# Causa: o "build.sh 153 apply" sai ANTES da parte que copia o mozconfig
+# certo para o sistema (e antes do mach bootstrap); o nosso plano B
+# procurava "mozconfig-linux" com L minúsculo, mas o arquivo do Betterbird
+# se chama "mozconfig-Linux" (L maiúsculo) — no Linux isso é outro nome,
+# então caía no "mozconfig" puro, que é o do Windows.
+# Agora: copiamos explicitamente o mozconfig-Linux, travamos se aparecer
+# alvo Windows nele, rodamos o mach bootstrap (ferramentas de compilação)
+# e fixamos a versão do Rust indicada pelo Betterbird para a base 153.
 
 on:
   workflow_dispatch:
@@ -73,20 +85,52 @@ jobs:
           echo "=== Disco após baixar fontes ==="
           df -h /
 
+      # O "build.sh 153 apply" sai antes do bootstrap e antes de copiar o
+      # mozconfig; sem esta etapa faltariam clang/nasm/node e afins.
+      # É o mesmo comando que o build.sh roda no caminho completo.
+      - name: Preparar ferramentas de compilação (mach bootstrap)
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -o pipefail
+          cd build/mozilla-esr153
+          ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop" 2>&1 | tee ../../bootstrap-orion.log
+          # Rust na versão que o Betterbird indica para a base 153 (153.sh)
+          . ../thunderbird-patches/153/153.sh
+          echo "Rust indicado para a base 153: $RUST_VER"
+          "$HOME/.cargo/bin/rustup" override set "$RUST_VER" || true
+          echo "=== Disco após bootstrap ==="
+          df -h /
+          free -h
+
       - name: Compilar base 153
         run: |
           set -o pipefail
           cd build
-          if [ ! -f mozilla-esr153/mozconfig ]; then
-            for f in thunderbird-patches/153/mozconfig-linux thunderbird-patches/153/mozconfig; do
-              if [ -f "$f" ]; then cp "$f" mozilla-esr153/mozconfig; break; fi
-            done
+          # mozconfig do LINUX, explicitamente (L maiúsculo!). O arquivo
+          # "mozconfig" puro do Betterbird é o do Windows e foi a causa
+          # da falha da execução nº 5.
+          cp thunderbird-patches/153/mozconfig-Linux mozilla-esr153/mozconfig
+          # Ajustes para a máquina gratuita (4 CPUs, 16 GB RAM, disco curto):
+          # sem testes e sem símbolos de depuração = menos tempo e disco;
+          # -j3 por último sobrescreve o -j8 do mozconfig-Linux.
+          sed -i '/--enable-tests/d' mozilla-esr153/mozconfig
+          {
+            echo 'ac_add_options --disable-tests'
+            echo 'ac_add_options --disable-debug-symbols'
+            echo 'mk_add_options MOZ_MAKE_FLAGS="-j3"'
+          } >> mozilla-esr153/mozconfig
+          # Trava de segurança: se o alvo Windows voltar, falhar já aqui
+          # com mensagem clara em vez de quebrar no configure.
+          if grep -qi 'windows-msvc' mozilla-esr153/mozconfig; then
+            echo "ERRO: mozconfig com alvo Windows numa máquina Linux. Abortando."
+            exit 1
           fi
-          echo 'mk_add_options MOZ_MAKE_FLAGS="-j3"' >> mozilla-esr153/mozconfig
           echo "=== mozconfig usado ==="
           cat mozilla-esr153/mozconfig
           cd mozilla-esr153
-          ./mach build 2>&1 | tee ../../build-orion.log
+          ./mach configure 2>&1 | tee ../../build-orion.log
+          ./mach build 2>&1 | tee -a ../../build-orion.log
           ./mach package 2>&1 | tee -a ../../build-orion.log
           echo "=== Disco após compilar ==="
           df -h /
@@ -95,7 +139,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: orion-email-linux
-          path: build/mozilla-esr153/obj-*/dist/*.tar.*
+          # Pacote Linux (.tar.xz) gerado pelo mach package
+          path: build/mozilla-esr153/obj-x86_64-pc-linux-gnu/dist/*.tar.xz
           if-no-files-found: warn
 
       - name: Guardar log da compilação
@@ -103,5 +148,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: log-compilacao-orion
-          path: build-orion.log
+          path: |
+            build-orion.log
+            bootstrap-orion.log
           if-no-files-found: ignore
