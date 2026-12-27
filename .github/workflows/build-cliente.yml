@@ -44,10 +44,11 @@ jobs:
 
       - name: Criar memória virtual (swap)
         run: |
-          sudo fallocate -l 8G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          swapon --show || true
+          sudo fallocate -l 8G /swapfile-orion
+          sudo chmod 600 /swapfile-orion
+          sudo mkswap /swapfile-orion
+          sudo swapon /swapfile-orion
           free -h
 
       - name: Dependências de compilação
