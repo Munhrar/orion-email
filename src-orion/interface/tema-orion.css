@@ -1,0 +1,34 @@
+/* Orion Email — tema contemporâneo sobre a base Betterbird */
+:root {
+  --orion-primaria: #2b2d8f;
+  --orion-secundaria: #7b2d8b;
+  --orion-gradiente: linear-gradient(135deg, var(--orion-primaria), var(--orion-secundaria));
+  --orion-raio: 12px;
+  --orion-fonte: "Segoe UI", Inter, system-ui, sans-serif;
+}
+body { font-family: var(--orion-fonte); }
+button, .botao-orion {
+  border-radius: var(--orion-raio);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+button:hover, .botao-orion:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(43, 45, 143, .25);
+}
+.barra-contas-orion { background: var(--orion-gradiente); color: #fff; }
+.cartao-mensagem-orion {
+  border-radius: var(--orion-raio);
+  padding: 12px 14px;
+  margin: 6px 8px;
+}
+/* Tooltip amigável do Orion */
+[data-tooltip-orion] { position: relative; }
+[data-tooltip-orion]:hover::after {
+  content: attr(data-tooltip-orion);
+  position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  background: #1c1c28; color: #fff;
+  padding: 6px 10px; border-radius: 8px;
+  font-size: 12px; white-space: nowrap; z-index: 9999;
+  pointer-events: none;
+}

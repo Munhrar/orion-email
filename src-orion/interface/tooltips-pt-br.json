@@ -1,1 +1,15 @@
-{"adiar":"Esconder este email por enquanto e ele volta depois, no horário que você escolher.","adicionar-conta":"Adicionar uma nova conta de email. Não há limite de contas.","bloquear-remetente":"Nunca mais mostrar emails deste remetente na caixa de entrada.","caixa-unificada":"Ver os emails de todas as suas contas juntos, em um só lugar.","configuracoes":"Ajustar contas, aparência, Freya IA e privacidade.","criptografia":"Proteger o conteúdo do email para só o destinatário conseguir ler.","desfazer-envio":"Cancelar o envio nos primeiros segundos, se você se arrepender.","enviar-depois":"Escrever agora e o Orion envia sozinho no horário marcado.","freya-responder":"A Freya escreve um rascunho de resposta. Você revisa antes de enviar.","freya-resumir":"Pedir para a Freya resumir esta conversa em poucas linhas.","imagens-remotas":"Imagens de fora ficam bloqueadas para proteger sua privacidade. Toque para mostrar.","sincronizar":"Buscar emails novos agora nesta conta."}
+{
+  "adiar": "Esconder este email por enquanto e ele volta depois, no horário que você escolher.",
+  "adicionar-conta": "Adicionar uma nova conta de email. Não há limite de contas.",
+  "bloquear-remetente": "Nunca mais mostrar emails deste remetente na caixa de entrada.",
+  "caixa-unificada": "Ver os emails de todas as suas contas juntos, em um só lugar.",
+  "configuracoes": "Ajustar contas, aparência, Freya IA e privacidade.",
+  "criptografia": "Proteger o conteúdo do email para só o destinatário conseguir ler.",
+  "desfazer-envio": "Cancelar o envio nos primeiros segundos, se você se arrepender.",
+  "enviar-depois": "Escrever agora e o Orion envia sozinho no horário marcado.",
+  "freya-responder": "A Freya escreve um rascunho de resposta. Você revisa antes de enviar.",
+  "freya-resumir": "Pedir para a Freya resumir esta conversa em poucas linhas.",
+  "imagens-remotas": "Imagens de fora ficam bloqueadas para proteger sua privacidade. Toque para mostrar.",
+  "sincronizar": "Buscar emails novos agora nesta conta.",
+  "importar-contas": "Trazer suas contas e emails de outro aplicativo, como Outlook, Thunderbird ou Gmail. Sem limite de contas."
+}

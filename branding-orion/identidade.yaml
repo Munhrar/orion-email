@@ -1,0 +1,19 @@
+# Identidade Orion Email (aplicada sobre a base Betterbird/Thunderbird ESR 153)
+nome: Orion Email
+nome-curto: Orion
+versao-inicial: 0.1.0
+icone: assets/icone-orion-email.webp
+avatar-ia: assets/freya-avatar.webp
+cores:
+  primaria: "#2b2d8f"      # azul profundo do ícone
+  secundaria: "#7b2d8b"    # roxo do ícone
+  fundo-claro: "#f7f7fb"
+  fundo-escuro: "#14141f"
+  texto-claro: "#1c1c28"
+  texto-escuro: "#f2f2f8"
+fonte: "Segoe UI, Inter, system-ui, sans-serif"
+raio-bordas: 12px
+regras:
+  - Tooltips em todos os botões e campos, português claro (src-orion/interface/tooltips-pt-br.json)
+  - Nenhum limite de contas ou provedores na interface ou no cadastro
+  - Freya IA visível na barra lateral, com o avatar dela

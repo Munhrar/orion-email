@@ -1,0 +1,37 @@
+name: Build cliente Orion Email (base Betterbird 153)
+
+# Compilação completa do cliente. Disparo manual: aba Actions > Run workflow.
+# A base é o conjunto de patches do Betterbird sobre o Thunderbird ESR 153:
+# o script build.sh baixa mozilla-esr153 + comm-esr153, aplica os patches
+# e compila com ./mach build. É uma compilação longa e pesada; se o runner
+# gratuito não aguentar (disco/tempo), usar runner maior ou compilar local.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências de compilação
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git python3 python3-dev python3-pip curl mercurial libdbusmenu-gtk3-dev
+          curl https://sh.rustup.rs -sSf | sh -s -- -y
+      - name: Baixar patches do Betterbird
+        run: |
+          mkdir -p build && cd build
+          git clone https://github.com/Betterbird/thunderbird-patches.git
+          cp thunderbird-patches/build/build.sh .
+      - name: Compilar base 153
+        run: |
+          cd build
+          ./build.sh 153
+      - name: Guardar pacote gerado
+        uses: actions/upload-artifact@v4
+        with:
+          name: orion-email-linux
+          path: build/**/dist/*.tar.*
+          if-no-files-found: warn
