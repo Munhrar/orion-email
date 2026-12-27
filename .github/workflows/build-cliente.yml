@@ -1,37 +1,106 @@
 name: Build cliente Orion Email (base Betterbird 153)
 
 # Compilação completa do cliente. Disparo manual: aba Actions > Run workflow.
-# A base é o conjunto de patches do Betterbird sobre o Thunderbird ESR 153:
-# o script build.sh baixa mozilla-esr153 + comm-esr153, aplica os patches
-# e compila com ./mach build. É uma compilação longa e pesada; se o runner
-# gratuito não aguentar (disco/tempo), usar runner maior ou compilar local.
+# A base é o conjunto de patches do Betterbird sobre o Thunderbird ESR 153.
+#
+# Correção de 27/12/2026: a execução nº 3 morreu após 59 min com
+# "runner lost communication" durante a aplicação dos patches — a máquina
+# gratuita do GitHub (4 CPUs, 16 GB RAM, pouco disco livre) estourou.
+# Agora o processo: libera disco removendo ferramentas que não usamos,
+# cria swap, separa baixar/aplicar patches de compilar (para o log mostrar
+# onde parou) e limita o paralelismo para não estourar a memória.
 
 on:
   workflow_dispatch:
 
+concurrency:
+  group: build-cliente-orion
+  cancel-in-progress: false
+
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+
+      - name: Liberar disco da máquina
+        run: |
+          echo "=== Disco antes ==="
+          df -h /
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf /usr/share/swift
+          sudo rm -rf /usr/local/.ghcup
+          sudo rm -rf /usr/local/share/powershell
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/lib/node_modules
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          echo "=== Disco depois ==="
+          df -h /
+
+      - name: Criar memória virtual (swap)
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
       - name: Dependências de compilação
         run: |
           sudo apt-get update
           sudo apt-get install -y git python3 python3-dev python3-pip curl mercurial libdbusmenu-gtk3-dev
           curl https://sh.rustup.rs -sSf | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Baixar patches do Betterbird
         run: |
           mkdir -p build && cd build
-          git clone https://github.com/Betterbird/thunderbird-patches.git
+          git clone --depth 1 https://github.com/Betterbird/thunderbird-patches.git
           cp thunderbird-patches/build/build.sh .
-      - name: Compilar base 153
+          echo "=== Versão do Rust indicada para a base 153 ==="
+          grep -i rust thunderbird-patches/153/153.sh || true
+
+      - name: Baixar fontes e aplicar patches (sem compilar)
         run: |
           cd build
-          yes Y | ./build.sh 153
+          yes Y | ./build.sh 153 apply
+          echo "=== Disco após baixar fontes ==="
+          df -h /
+
+      - name: Compilar base 153
+        run: |
+          set -o pipefail
+          cd build
+          if [ ! -f mozilla-esr153/mozconfig ]; then
+            for f in thunderbird-patches/153/mozconfig-linux thunderbird-patches/153/mozconfig; do
+              if [ -f "$f" ]; then cp "$f" mozilla-esr153/mozconfig; break; fi
+            done
+          fi
+          echo 'mk_add_options MOZ_MAKE_FLAGS="-j3"' >> mozilla-esr153/mozconfig
+          echo "=== mozconfig usado ==="
+          cat mozilla-esr153/mozconfig
+          cd mozilla-esr153
+          ./mach build 2>&1 | tee ../../build-orion.log
+          ./mach package 2>&1 | tee -a ../../build-orion.log
+          echo "=== Disco após compilar ==="
+          df -h /
+
       - name: Guardar pacote gerado
         uses: actions/upload-artifact@v4
         with:
           name: orion-email-linux
-          path: build/**/dist/*.tar.*
+          path: build/mozilla-esr153/obj-*/dist/*.tar.*
           if-no-files-found: warn
+
+      - name: Guardar log da compilação
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-compilacao-orion
+          path: build-orion.log
+          if-no-files-found: ignore
