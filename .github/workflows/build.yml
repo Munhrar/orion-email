@@ -1,0 +1,25 @@
+name: Build Orion Email
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  pacote-projeto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Empacotar projeto Orion Email
+        run: |
+          mkdir -p dist
+          zip -r dist/orion-email-projeto.zip README.md docs src-orion assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orion-email-projeto
+          path: dist/orion-email-projeto.zip
+
+  # Build completo do cliente (fork Betterbird/Thunderbird ESR):
+  # etapa seguinte — clonar a base ESR, aplicar patches do Orion
+  # (identidade, layout, tooltips, módulo Freya) e compilar
+  # Windows/Linux/macOS em jobs separados.
