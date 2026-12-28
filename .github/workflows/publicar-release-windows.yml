@@ -1,0 +1,75 @@
+name: Publicar Release Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    name: Publicar Orion Email Windows (portátil)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar artifact da compilação Windows nº 3
+        uses: actions/download-artifact@v4
+        with:
+          name: orion-email-windows
+          run-id: 52192484891
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+
+      - name: Localizar o zip portátil dentro do artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Conteúdo do artifact baixado:"
+          find artifact -type f -printf '%p (%s bytes)\n' | sort
+          ZIP="$(find artifact -type f -name 'orion-email-windows-portatil.zip' | head -n 1)"
+          if [ -z "$ZIP" ]; then
+            echo "::error::orion-email-windows-portatil.zip não encontrado no artifact orion-email-windows da execução 52192484891."
+            exit 1
+          fi
+          cp "$ZIP" ./orion-email-windows-portatil.zip
+          ls -lh ./orion-email-windows-portatil.zip
+
+      - name: Preparar notas da Release
+        shell: bash
+        run: |
+          cat > notas-release.md <<'EOF'
+          ## Orion Email para Windows (portátil) — v0.1
+
+          Primeira publicação pública do **Orion Email** para Windows, em versão **portátil**: baixe o arquivo `orion-email-windows-portatil.zip`, extraia a pasta onde quiser e execute o programa — sem instalador.
+
+          ### O que é esta versão
+
+          - Base **Betterbird 153** (153.9.0), compilação Windows 64 bits, empacotada como portátil.
+          - Interface ainda em **en-US** (inglês); a tradução para português virá em versões futuras.
+          - A **identidade Orion** (nome, ícones e personalização visual) está **em andamento**: parte da interface ainda pode mostrar referências ao Betterbird.
+
+          ### Como usar
+
+          1. Baixe `orion-email-windows-portatil.zip` nos assets abaixo.
+          2. Extraia o zip para uma pasta de sua escolha.
+          3. Abra a pasta extraída e execute o programa.
+
+          Versão inicial, para testes e acompanhamento do desenvolvimento.
+          EOF
+          cat notas-release.md
+
+      - name: Publicar Release v0.1-windows
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v0.1-windows >/dev/null 2>&1; then
+            echo "Release v0.1-windows já existe; atualizando título/notas e substituindo o asset."
+            gh release edit v0.1-windows --title "Orion Email Windows v0.1 (portátil)" --notes-file notas-release.md
+            gh release upload v0.1-windows ./orion-email-windows-portatil.zip --clobber
+          else
+            gh release create v0.1-windows ./orion-email-windows-portatil.zip --title "Orion Email Windows v0.1 (portátil)" --notes-file notas-release.md
+          fi
+          echo "Release publicada: https://github.com/${{ github.repository }}/releases/tag/v0.1-windows"
+          echo "Download direto: https://github.com/${{ github.repository }}/releases/download/v0.1-windows/orion-email-windows-portatil.zip"
