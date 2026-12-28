@@ -122,6 +122,7 @@ jobs:
         run: |
           export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
+                    set -x
           cd /d/b
           # mozconfig do WINDOWS, explicitamente (arquivo "mozconfig" puro).
           cp thunderbird-patches/153/mozconfig mozilla-esr153/mozconfig
@@ -135,9 +136,9 @@ jobs:
           # WIN32_REDIST_DIR do mozconfig aponta para a máquina do autor.
           # Recalcular: procurar o CRT baixado pelo bootstrap em .mozbuild
           # (ou, se não houver, o do Visual Studio instalado).
-          CRT=$(find mozilla-esr153/.mozbuild "$HOME/.mozbuild" -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1)
+          CRT=$(find mozilla-esr153/.mozbuild "$HOME/.mozbuild" -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1 || true)
           if [ -z "$CRT" ]; then
-            CRT=$(find '/c/Program Files/Microsoft Visual Studio' -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1)
+            CRT=$(find '/c/Program Files/Microsoft Visual Studio' -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1 || true)
           fi
           echo "CRT encontrado: $CRT"
           if [ -n "$CRT" ]; then
