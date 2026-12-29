@@ -143,10 +143,22 @@ jobs:
           # Ajustes para a máquina gratuita (4 vCPU, 16 GB RAM):
           sed -i '/--enable-tests/d' mozilla-esr153/mozconfig
           sed -i 's/MOZ_MAKE_FLAGS="-j16"/MOZ_MAKE_FLAGS="-j3"/' mozilla-esr153/mozconfig
+          # CORRECAO build nº 5 (29/12/2026): apos ~3h29 o link da DLL
+          # MAPI 32 bits (mozMapi32_x86.dll, lld-link -MACHINE:X86) falhou
+          # com Error 1 sem mensagem no runner. Desativar o MAPI inteiro
+          # (opcao oficial da base: mailnews/moz.configure --disable-mapi,
+          # Windows only; bug do --disable-mapi corrigido na base 130).
+          # Trade-off aceito: sem integracao Simple MAPI ("Enviar para >
+          # Destinatario de email" de outros programas); o cliente em si,
+          # contas, Freya, nuvem e instalador nao mudam. Remover qualquer
+          # --enable-mapi da base para nao conflitar.
+          sed -i '/--enable-mapi/d' mozilla-esr153/mozconfig
           {
             echo 'ac_add_options --disable-tests'
             echo 'ac_add_options --disable-debug-symbols'
+            echo 'ac_add_options --disable-mapi'
           } >> mozilla-esr153/mozconfig
+          grep -q -- '--disable-mapi' mozilla-esr153/mozconfig || { echo "ERRO: --disable-mapi nao entrou"; exit 1; }
           # WIN32_REDIST_DIR do mozconfig aponta para a máquina do autor.
           # Recalcular: procurar o CRT baixado pelo bootstrap em .mozbuild
           # (ou, se não houver, o do Visual Studio instalado).
