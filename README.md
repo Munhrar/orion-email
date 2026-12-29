@@ -56,3 +56,24 @@ GitHub, nunca vira Betterbird), sem telemetria nem estudos, imagens remotas
 bloqueadas até liberar, sem página inicial da base, ortografia pt-BR,
 lembrete de anexo e encaminhar embutido. Tudo como padrão: o usuário pode
 mudar nas configurações.
+
+## Versão 0.3.0 (build Windows)
+Correção do que falhou na 0.2.0 (instalador saiu com nome/ícone/idioma da
+base): instalador próprio NSIS em português (Brasil) com ícone Orion
+(`installer/orion-email.nsi`), que remove a versão antiga/base e nunca
+deixa duas; pacote de idioma pt-BR obrigatório no build (se não baixar,
+o build falha em vez de sair em inglês); nome Orion aplicado também nos
+textos de locale/instalador da base, com conferência dura no build e no
+programa compilado (omni.ja) — se sobrar o nome da base, aborta.
+
+Recursos: Freya dentro do Orion para pesquisar/responder (Ollama local ou
+API configurável), resumo do dia, traduzir email aberto, busca rápida,
+lembrete de responder, agendar envio (rascunho + lembrete; desfazer via
+"Enviar depois"), modelos prontos, assinatura bonita, aviso de email
+importante (VIP/palavras), regras automáticas simples, modo foco, tema
+escuro padrão, importar contas (Ferramentas > Importar), lembrete semanal
+de backup (Ferramentas > Exportar perfil), senha de abertura (senha
+principal), calendário e contatos da base, várias contas numa caixa só
+(pastas unificadas), aviso de leitura padrão, anexo acima de 100 MB
+sugere Orion Nuvem, menu Ferramentas visível, auto-atualização pelo
+GitHub removendo a antiga. Mantido `--disable-mapi` (correção do build 5).

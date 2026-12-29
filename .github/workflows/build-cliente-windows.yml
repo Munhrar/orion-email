@@ -25,9 +25,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag da release (ex.: v0.2.0-windows)'
+        description: 'Tag da release (ex.: v0.3.0-windows)'
         required: true
-        default: 'v0.2.0-windows'
+        default: 'v0.3.0-windows'
 
 permissions:
   contents: write
@@ -198,7 +198,7 @@ jobs:
           # sem senha ou OAuth com o Client ID do usuario; docs/nuvem.md)
           (cd "$GITHUB_WORKSPACE/src-orion/nuvem/extensao" && 7z a -tzip "$BIN/distribution/extensions/orion-nuvem@orion-email.xpi" manifest.json background.js gerenciar.html gerenciar.js orion-64.png >/dev/null)
           # Pacote de idioma pt-BR oficial da base 153 (interface em portugues)
-          python3 - <<'PYEOF' || echo "AVISO: langpack pt-BR nao baixou"
+          python3 - <<'PYEOF'
           import json, urllib.request
           api = "https://addons.thunderbird.net/api/v5/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
           dados = json.load(urllib.request.urlopen(api))
@@ -209,11 +209,12 @@ jobs:
           urllib.request.urlretrieve(url, "/tmp/langpack.xpi")
           print("Langpack baixado:", versoes[0]["version"], url)
           PYEOF
-          if [ -s /tmp/langpack.xpi ]; then
-            ID=$(python3 -c "import zipfile,json; z=zipfile.ZipFile('/tmp/langpack.xpi'); m=json.loads(z.read('manifest.json')); print(m['browser_specific_settings']['gecko']['id'])" 2>/dev/null || echo "langpack-pt-BR@thunderbird.mozilla.org")
-            cp /tmp/langpack.xpi "$BIN/distribution/extensions/$ID.xpi"
-            echo "Langpack pt-BR embutido: $ID"
-          fi
+          test -s /tmp/langpack.xpi || { echo "ERRO: langpack pt-BR nao baixou; interface sairia em ingles"; exit 1; }
+          ID=$(python3 -c "import zipfile,json; z=zipfile.ZipFile('/tmp/langpack.xpi'); m=json.loads(z.read('manifest.json')); print(m['browser_specific_settings']['gecko']['id'])")
+          cp /tmp/langpack.xpi "$BIN/distribution/extensions/$ID.xpi"
+          echo "Langpack pt-BR embutido e conferido: $ID"
+          # Icone Orion dentro do programa (atalhos do instalador usam ele)
+          cp "$GITHUB_WORKSPACE/assets/icones/orion.ico" "$BIN/orion-email.ico"
           # Politicas padrao (todas "default": o usuario pode mudar depois):
           # menu de Ferramentas sempre visivel, pt-BR, extensoes embutidas
           # liberadas; atualizador da base DESLIGADO (atualizacao e pelo
@@ -221,7 +222,7 @@ jobs:
           # remotas bloqueadas; sem pagina inicial da base; anexo acima de
           # 100 MB sugere Orion Nuvem; ortografia pt-BR.
           cat > "$BIN/distribution/policies.json" <<'JSON'
-          {"policies":{"DisplayMenuBar":"always","DisableAppUpdate":true,"DisableTelemetry":true,"DisableFirefoxStudies":true,"DontCheckDefaultBrowser":true,"Preferences":{"intl.locale.requested":{"Value":"pt-BR","Status":"default"},"xpinstall.signatures.required":{"Value":false,"Status":"default"},"extensions.autoDisableScopes":{"Value":0,"Status":"default"},"datareporting.policy.dataSubmissionEnabled":{"Value":false,"Status":"default"},"toolkit.telemetry.enabled":{"Value":false,"Status":"default"},"app.shield.optoutstudies.enabled":{"Value":false,"Status":"default"},"mailnews.message_display.disable_remote_image":{"Value":true,"Status":"default"},"privacy.donottrackheader.enabled":{"Value":true,"Status":"default"},"mailnews.start_page.enabled":{"Value":false,"Status":"default"},"mail.compose.big_attachments.threshold_kb":{"Value":102400,"Status":"default"},"mail.compose.big_attachments.notify":{"Value":true,"Status":"default"},"mail.cloud_files.enabled":{"Value":true,"Status":"default"},"spellchecker.dictionary":{"Value":"pt-BR","Status":"default"},"mail.compose.attachment_reminder":{"Value":true,"Status":"default"},"mail.forward_message_mode":{"Value":2,"Status":"default"},"mail.inline_attachments":{"Value":true,"Status":"default"}}}}
+          {"policies":{"DisplayMenuBar":"always","DisableAppUpdate":true,"DisableTelemetry":true,"DisableFirefoxStudies":true,"DontCheckDefaultBrowser":true,"Preferences":{"intl.locale.requested":{"Value":"pt-BR","Status":"default"},"xpinstall.signatures.required":{"Value":false,"Status":"default"},"extensions.autoDisableScopes":{"Value":0,"Status":"default"},"datareporting.policy.dataSubmissionEnabled":{"Value":false,"Status":"default"},"toolkit.telemetry.enabled":{"Value":false,"Status":"default"},"app.shield.optoutstudies.enabled":{"Value":false,"Status":"default"},"mailnews.message_display.disable_remote_image":{"Value":true,"Status":"default"},"privacy.donottrackheader.enabled":{"Value":true,"Status":"default"},"mailnews.start_page.enabled":{"Value":false,"Status":"default"},"mail.compose.big_attachments.threshold_kb":{"Value":102400,"Status":"default"},"mail.compose.big_attachments.notify":{"Value":true,"Status":"default"},"mail.cloud_files.enabled":{"Value":true,"Status":"default"},"spellchecker.dictionary":{"Value":"pt-BR","Status":"default"},"mail.compose.attachment_reminder":{"Value":true,"Status":"default"},"mail.forward_message_mode":{"Value":2,"Status":"default"},"mail.inline_attachments":{"Value":true,"Status":"default"},"extensions.activeThemeID":{"Value":"thunderbird-compact-dark@mozilla.org","Status":"default"},"mail.biff.show_alert":{"Value":true,"Status":"default"},"mail.biff.show_tray_icon":{"Value":true,"Status":"default"},"mail.identity.default.request_return_receipt":{"Value":true,"Status":"default"},"mail.receipt.request_return_receipt_on":{"Value":true,"Status":"default"},"calendar.invitations.autorefresh.enabled":{"Value":true,"Status":"default"},"mailnews.mark_message_read.delay":{"Value":true,"Status":"default"},"mailnews.mark_message_read.delay.interval":{"Value":5,"Status":"default"},"mailnews.sendInBackground":{"Value":true,"Status":"default"},"mail.compose.autosave":{"Value":true,"Status":"default"},"mail.compose.autosaveinterval":{"Value":2,"Status":"default"},"mail.spellcheck.inline":{"Value":true,"Status":"default"}}}}
           JSON
           python3 -c "import json,sys; json.load(open(sys.argv[1])); print('policies.json valido')" "$BIN/distribution/policies.json"
           # Atualizador pelo GitHub Releases (remove antiga, nunca duas versoes)
@@ -232,31 +233,46 @@ jobs:
           cp "$GITHUB_WORKSPACE/scripts/Configurar Orion Nuvem.bat" "$BIN/"
           cp "$GITHUB_WORKSPACE/scripts/orion-nuvem-host.ps1" "$BIN/"
           cp "$GITHUB_WORKSPACE/scripts/orion-nuvem-host.bat" "$BIN/"
-          echo "0.2.0" > "$BIN/orion-version.txt"
+          echo "0.3.0" > "$BIN/orion-version.txt"
           ls -la "$BIN/distribution" "$BIN/distribution/extensions"
 
-      - name: Empacotar (instalador .exe obrigatorio; plano B portatil)
-        env:
-          MOZILLABUILD: C:\\mozilla-build
+      - name: Empacotar (instalador Orion pt-BR obrigatorio; plano B portatil)
+        shell: pwsh
         run: |
-          export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
-          cd /d/b/mozilla-esr153
-          ./mach package 2>&1 | tee -a ../build-orion.log || echo "AVISO: mach package falhou (assinatura?)"
-          mkdir -p /d/b/saida
-          # CORRECAO do caminho: o instalador nem sempre fica em dist/install/sea/;
-          # procurar em toda a dist e renomear com nome claro.
-          find obj-x86_64-pc-windows-msvc/dist -iname "*.exe" -size +10M -print
-          INST=$(find obj-x86_64-pc-windows-msvc/dist -iname "*.installer.exe" | head -1)
-          if [ -z "$INST" ]; then INST=$(find obj-x86_64-pc-windows-msvc/dist/install -iname "*.exe" -size +10M 2>/dev/null | head -1); fi
-          if [ -n "$INST" ]; then cp "$INST" "/d/b/saida/Orion-Email-0.2.0-instalador.exe"; fi
-          cp obj-x86_64-pc-windows-msvc/dist/*.zip /d/b/saida/ 2>/dev/null || true
-          if [ -d obj-x86_64-pc-windows-msvc/dist/bin ]; then
-            (cd obj-x86_64-pc-windows-msvc/dist && 7z a -tzip /d/b/saida/orion-email-windows-portatil.zip bin >/dev/null) || true
-          fi
-          ls -lh /d/b/saida/
-          # Instalador e obrigatorio nesta versao: sem ele o job falha alto,
-          # em vez de entregar pacote incompleto em silencio.
-          test -s "/d/b/saida/Orion-Email-0.2.0-instalador.exe" || { echo "ERRO: instalador .exe nao foi gerado/encontrado"; exit 1; }
+          $ErrorActionPreference = 'Stop'
+          $BIN = 'D:\b\mozilla-esr153\obj-x86_64-pc-windows-msvc\dist\bin'
+          if (-not (Test-Path $BIN)) { throw "dist/bin nao existe: $BIN" }
+          # Executavel principal (o maior .exe que nao e ajudante)
+          $exe = Get-ChildItem $BIN -Filter *.exe |
+            Where-Object { $_.Name -notmatch 'crashreporter|updater|helper|maintenanceservice|default-browser-agent|pingsender|plugin-container|minidump' } |
+            Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $exe) { throw 'Executavel principal nao encontrado em dist/bin' }
+          Write-Host "Executavel principal: $($exe.Name)"
+          # Verificacao dura: branding dentro do programa tem que ser Orion
+          $omni = Join-Path $BIN 'omni.ja'
+          if (Test-Path $omni) {
+            $brand = & python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); nomes=[n for n in z.namelist() if 'branding' in n and n.endswith(('.ftl','.properties'))]; txt=' '.join(z.read(n).decode('utf-8','ignore') for n in nomes); print('Betterbird' if 'Betterbird' in txt else 'OK')" $omni
+            Write-Host "Conferencia de branding no omni.ja: $brand"
+            if ($brand -match 'Betterbird') { throw 'Branding da base dentro do programa; abortando' }
+          }
+          New-Item -ItemType Directory -Force 'D:\b\saida' | Out-Null
+          # NSIS (instalador proprio Orion, pt-BR, icone Orion)
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            choco install nsis --yes --no-progress
+          }
+          $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) { throw 'NSIS nao instalou' }
+          Push-Location "$env:GITHUB_WORKSPACE\installer"
+          & $makensis "/DBIN=$BIN" "/DEXE=$($exe.Name)" "/DVERSAO=0.3.0" orion-email.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis falhou: $LASTEXITCODE" }
+          Pop-Location
+          Copy-Item "$env:GITHUB_WORKSPACE\installer\Orion-Email-0.3.0-instalador.exe" 'D:\b\saida\' -Force
+          # Portatil (plano B)
+          Compress-Archive -Path "$BIN\*" -DestinationPath 'D:\b\saida\orion-email-windows-portatil.zip' -Force
+          Get-ChildItem 'D:\b\saida' | Format-Table Name,Length
+          $inst = Get-Item 'D:\b\saida\Orion-Email-0.3.0-instalador.exe'
+          if ($inst.Length -lt 10MB) { throw 'Instalador pequeno demais; algo faltou' }
+          Write-Host "Instalador Orion pronto: $($inst.Length) bytes"
 
       - name: Publicar release com download direto
         env:
@@ -265,14 +281,14 @@ jobs:
         run: |
           $tag = '${{ inputs.tag }}'
           $notas = @"
-          Orion Email 0.2.0 para Windows: interface em portugues (pt-BR), identidade Orion completa, menu de Ferramentas visivel, Freya IA integrada, Orion Nuvem para anexos grandes (Google Drive, OneDrive, Dropbox, MEGA, pCloud e Proton Drive por pasta sincronizada sem senha ou OAuth; rode uma vez o Configurar Orion Nuvem.bat da pasta do programa), privacidade reforcada (sem telemetria, imagens remotas bloqueadas) e atualizacao pelo GitHub (a versao antiga e removida na atualizacao, nunca ficam duas; suas contas sao preservadas).
-          Baixe Orion-Email-0.2.0-instalador.exe e instale. Sem assinatura digital: o Windows pode pedir confirmacao em Mais informacoes > Executar assim mesmo.
+          Orion Email 0.3.0 para Windows: instalador Orion em portugues com icone Orion, interface pt-BR, menu Ferramentas visivel, Freya IA integrada para pesquisar e responder dentro do Orion (Ollama local ou API), resumo do dia, traduzir email, busca rapida, lembrete de responder, agendar envio, modelos prontos, assinatura bonita, aviso de email importante, regras automaticas, modo foco, tema escuro, importar contas, backup com lembrete semanal, senha de abertura, calendario e contatos juntos, varias contas numa caixa so, Orion Nuvem para anexos acima de 100 MB (Drive, OneDrive, Dropbox, MEGA, pCloud, Proton), sem telemetria, imagens remotas bloqueadas e atualizacao pelo GitHub removendo a antiga (contas preservadas).
+          Baixe Orion-Email-0.3.0-instalador.exe e instale. Sem assinatura digital: o Windows pode pedir confirmacao em Mais informacoes > Executar assim mesmo.
           "@
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Orion Email 0.2.0 (Windows)" --notes $notas
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Orion Email 0.3.0 (Windows)" --notes $notas
           }
-          gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber D:\b\saida\Orion-Email-0.2.0-instalador.exe D:\b\saida\orion-email-windows-portatil.zip
+          gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber D:\b\saida\Orion-Email-0.3.0-instalador.exe D:\b\saida\orion-email-windows-portatil.zip
 
       - name: Guardar pacote Windows
         uses: actions/upload-artifact@v4

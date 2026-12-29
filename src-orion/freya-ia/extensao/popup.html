@@ -1,13 +1,61 @@
 <!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
-<style>body{font-family:"Segoe UI",sans-serif;width:320px;margin:0;padding:14px;background:#14141f;color:#f2f2f8}
-img{width:56px;height:56px;border-radius:50%;vertical-align:middle}
-h1{font-size:16px;display:inline;margin-left:10px}button{background:#2b2d8f;color:#fff;border:0;border-radius:10px;padding:9px 12px;cursor:pointer;width:100%;margin-top:8px}
-textarea{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #444;background:#1c1c28;color:#fff;padding:8px}
-#resposta{white-space:pre-wrap;font-size:13px;margin-top:10px}</style></head><body>
+<style>
+body{font-family:"Segoe UI",sans-serif;width:380px;margin:0;padding:14px;background:#14141f;color:#f2f2f8}
+img{width:52px;height:52px;border-radius:50%;vertical-align:middle}
+h1{font-size:17px;display:inline;margin-left:10px}
+h2{font-size:13px;margin:14px 0 4px;color:#b9baff}
+button{background:#2b2d8f;color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer;margin:3px 2px;font-size:13px}
+button.sec{background:#26263a}
+textarea,input,select{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #444;background:#1c1c28;color:#fff;padding:8px;margin:3px 0;font-size:13px}
+#resposta{white-space:pre-wrap;font-size:13px;margin-top:10px;background:#1c1c28;border-radius:10px;padding:10px;min-height:20px}
+p{font-size:12px;color:#c9c9dd;margin:4px 0}
+</style></head><body>
 <img src="freya-avatar.png" alt="Freya"><h1>Freya IA</h1>
-<p style="font-size:13px">Oi! Posso resumir e rascunhar emails usando o Ollama local. Nunca envio nada sem voce confirmar.</p>
-<textarea id="pergunta" rows="3" placeholder="Escreva o que voce quer..."></textarea>
-<button id="perguntar">Perguntar a Freya</button>
-<button id="atualizar">Verificar atualizacao do Orion Email</button>
+<p>Pesquise e pergunte aqui dentro do Orion. Nunca envio nada sem você confirmar.</p>
+<h2>Perguntar / pesquisar com a Freya</h2>
+<textarea id="pergunta" rows="3" placeholder="Ex.: resuma este assunto, pesquise sobre..., monte uma resposta educada para..."></textarea>
+<button id="perguntar">Perguntar à Freya</button>
+<button id="resumo-dia" class="sec">Resumo do dia</button>
+<button id="traduzir" class="sec">Traduzir email aberto</button>
+<h2>Busca rápida nos emails</h2>
+<input id="busca" placeholder="Palavra, remetente ou assunto...">
+<button id="buscar" class="sec">Buscar</button>
+<h2>Lembretes e envio</h2>
+<input id="lembrete-texto" placeholder="Lembrar de responder / enviar o quê?">
+<select id="lembrete-quando">
+  <option value="30">em 30 minutos</option><option value="60" selected>em 1 hora</option>
+  <option value="180">em 3 horas</option><option value="1440">amanhã</option>
+</select>
+<button id="lembrar" class="sec">Criar lembrete</button>
+<button id="agendar" class="sec">Agendar envio (rascunho + lembrete)</button>
+<p>Desfazer envio: use "Enviar depois" (Ctrl+Shift+Enter) — o email fica na Caixa de saída e dá para apagar antes de sair.</p>
+<h2>Modelos prontos e assinatura</h2>
+<select id="modelo">
+  <option value="orcamento">Pedido de orçamento</option>
+  <option value="agradecimento">Agradecimento</option>
+  <option value="cobranca">Cobrança educada</option>
+  <option value="reuniao">Marcar reunião</option>
+</select>
+<button id="usar-modelo" class="sec">Abrir modelo</button>
+<input id="ass-nome" placeholder="Seu nome"><input id="ass-cargo" placeholder="Cargo / empresa">
+<input id="ass-contato" placeholder="Telefone / WhatsApp">
+<button id="assinatura" class="sec">Gerar assinatura bonita</button>
+<h2>Importante, regras e foco</h2>
+<input id="vip" placeholder="Remetentes VIP (separados por vírgula)">
+<input id="palavras" placeholder="Palavras importantes no assunto (vírgula)">
+<input id="regra" placeholder="Regra: palavra para marcar como lido (ex.: newsletter)">
+<button id="salvar-regras" class="sec">Salvar avisos e regra</button>
+<button id="foco" class="sec">Modo foco: ligar/desligar</button>
+<button id="tema" class="sec">Tema escuro Orion</button>
+<h2>Contas, backup e senha</h2>
+<button id="importar" class="sec">Importar contas</button>
+<button id="backup" class="sec">Backup automático</button>
+<button id="senha" class="sec">Senha de abertura</button>
+<button id="atualizar" class="sec">Verificar atualização</button>
+<h2>IA: Ollama local ou API</h2>
+<input id="ia-endpoint" placeholder="Endpoint (vazio = Ollama 127.0.0.1:11434)">
+<input id="ia-modelo" placeholder="Modelo (vazio = huihui-16k-rapido)">
+<input id="ia-chave" type="password" placeholder="Chave de API (se usar API)">
+<button id="salvar-ia" class="sec">Salvar IA</button>
 <div id="resposta"></div>
 <script src="popup.js"></script></body></html>

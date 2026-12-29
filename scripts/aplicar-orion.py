@@ -71,7 +71,53 @@ for nome in os.listdir(destino):
 print("=== branding/orion ===")
 print("\n".join(sorted(os.listdir(destino))))
 if "Orion Email" not in conf:
-    print("AVISO: configure do branding sem 'Orion Email'; conteudo:")
+    print("ERRO: configure do branding sem 'Orion Email'; conteudo:")
     print(conf[:2000])
 else:
     print("OK: identidade Orion Email no branding")
+
+# v0.3.0: a v0.2.0 saiu com instalador/interface da base porque so a
+# pasta de branding era trocada. Agora tambem trocamos o nome nos
+# textos de locale e do instalador da base (so arquivos de texto de
+# locale/instalador, nunca codigo), e a conferencia no fim FALHA o
+# build se sobrar "Betterbird" nesses lugares.
+import glob
+alvos = []
+for padrao in ("comm/mail/locales/en-US/**/*.ftl",
+               "comm/mail/locales/en-US/**/*.properties",
+               "comm/mail/locales/en-US/**/*.dtd",
+               "comm/mail/installer/**/*.nsh",
+               "comm/mail/installer/**/*.nsi",
+               "comm/mail/installer/**/*.in",
+               "comm/mail/branding/orion/**/*"):
+    alvos += [a for a in glob.glob(os.path.join(SRC, padrao), recursive=True)
+              if os.path.isfile(a)]
+trocados = 0
+for caminho in alvos:
+    if caminho.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")):
+        continue
+    try:
+        texto = open(caminho, encoding="utf-8").read()
+    except (UnicodeDecodeError, IsADirectoryError):
+        continue
+    novo = texto
+    for a, b in TROCAS:
+        novo = novo.replace(a, b)
+    if novo != texto:
+        open(caminho, "w", encoding="utf-8", newline="\n").write(novo)
+        trocados += 1
+print(f"Textos de locale/instalador com nome Orion: {trocados} arquivos")
+
+# Conferencia dura: nada de Betterbird nos textos visiveis.
+sobrou = []
+for caminho in alvos:
+    if caminho.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")):
+        continue
+    try:
+        if "betterbird" in open(caminho, encoding="utf-8", errors="ignore").read().lower():
+            sobrou.append(os.path.relpath(caminho, SRC))
+    except IsADirectoryError:
+        pass
+if sobrou:
+    sys.exit("ERRO: ainda ha Betterbird em textos visiveis: " + ", ".join(sobrou[:20]))
+print("OK: nenhum Betterbird nos textos de locale/instalador/branding")
