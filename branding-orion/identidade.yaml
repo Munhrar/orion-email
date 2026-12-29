@@ -2,11 +2,11 @@
 nome: Orion Email
 nome-curto: Orion
 versao-inicial: 0.1.0
-icone: assets/icone-orion-email.webp
+icone: assets/icone-orion.png  # emblema Orion (o mesmo do Orion Video Converter)
 avatar-ia: assets/freya-avatar.webp
 cores:
-  primaria: "#2b2d8f"      # azul profundo do ícone
-  secundaria: "#7b2d8b"    # roxo do ícone
+  primaria: "#3b0a6e"      # roxo profundo do emblema Orion
+  secundaria: "#f5820b"    # laranja do emblema Orion
   fundo-claro: "#f7f7fb"
   fundo-escuro: "#14141f"
   texto-claro: "#1c1c28"
