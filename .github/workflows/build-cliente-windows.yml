@@ -23,6 +23,14 @@ name: Build cliente Orion Email Windows (base Betterbird 153)
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag da release (ex.: v0.2.0-windows)'
+        required: true
+        default: 'v0.2.0-windows'
+
+permissions:
+  contents: write
 
 concurrency:
   group: build-cliente-orion-windows
@@ -101,6 +109,10 @@ jobs:
           yes Y | ./build.sh 153 apply 2>&1 | tee apply-orion.log
           df -h /c /d || true
 
+      - name: Aplicar identidade Orion (branding, icones)
+        run: |
+          python3 "$GITHUB_WORKSPACE/scripts/aplicar-orion.py" /d/b/mozilla-esr153 "$GITHUB_WORKSPACE"
+
       - name: Preparar ferramentas (mach bootstrap) e Rust da base 153
         env:
           MOZILLABUILD: C:\mozilla-build
@@ -122,10 +134,12 @@ jobs:
         run: |
           export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
-                    set -x
+          set -x
           cd /d/b
           # mozconfig do WINDOWS, explicitamente (arquivo "mozconfig" puro).
           cp thunderbird-patches/153/mozconfig mozilla-esr153/mozconfig
+          sed -i 's|comm/mail/branding/betterbird|comm/mail/branding/orion|' mozilla-esr153/mozconfig
+          grep -q 'branding/orion' mozilla-esr153/mozconfig || { echo "ERRO: branding Orion nao entrou"; exit 1; }
           # Ajustes para a máquina gratuita (4 vCPU, 16 GB RAM):
           sed -i '/--enable-tests/d' mozilla-esr153/mozconfig
           sed -i 's/MOZ_MAKE_FLAGS="-j16"/MOZ_MAKE_FLAGS="-j3"/' mozilla-esr153/mozconfig
@@ -136,6 +150,8 @@ jobs:
           # WIN32_REDIST_DIR do mozconfig aponta para a máquina do autor.
           # Recalcular: procurar o CRT baixado pelo bootstrap em .mozbuild
           # (ou, se não houver, o do Visual Studio instalado).
+          # || true: find sai com erro se um caminho não existe e, com
+          # pipefail + bash -e, isso matava a etapa em silêncio (exec. nº 2)
           CRT=$(find mozilla-esr153/.mozbuild "$HOME/.mozbuild" -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1 || true)
           if [ -z "$CRT" ]; then
             CRT=$(find '/c/Program Files/Microsoft Visual Studio' -type d -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | sort | tail -1 || true)
@@ -157,25 +173,80 @@ jobs:
           ./mach build 2>&1 | tee -a ../build-orion.log
           df -h /c /d || true
 
-      - name: Empacotar (instalador; plano B portátil sem assinatura)
+      - name: Preparar distribuicao (pt-BR, Freya IA, menu, atualizador)
+        run: |
+          set -x
+          BIN=/d/b/mozilla-esr153/obj-x86_64-pc-windows-msvc/dist/bin
+          ls "$BIN" | head -30
+          mkdir -p "$BIN/distribution/extensions"
+          # Freya IA embutida (xpi sem assinatura; build ja libera assinatura)
+          (cd "$GITHUB_WORKSPACE/src-orion/freya-ia/extensao" && 7z a -tzip "$BIN/distribution/extensions/freya-ia@orion-email.xpi" manifest.json background.js popup.html popup.js freya-avatar.png >/dev/null)
+          # Pacote de idioma pt-BR oficial da base 153 (interface em portugues)
+          python3 - <<'PYEOF' || echo "AVISO: langpack pt-BR nao baixou"
+          import json, urllib.request
+          api = "https://addons.thunderbird.net/api/v5/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
+          dados = json.load(urllib.request.urlopen(api))
+          versoes = [v for v in dados.get("results", []) if str(v.get("version","")).startswith("153.")]
+          if not versoes: raise SystemExit("sem langpack 153")
+          arquivo = versoes[0]["file"]
+          url = arquivo["url"] if isinstance(arquivo, dict) else arquivo
+          urllib.request.urlretrieve(url, "/tmp/langpack.xpi")
+          print("Langpack baixado:", versoes[0]["version"], url)
+          PYEOF
+          if [ -s /tmp/langpack.xpi ]; then
+            ID=$(python3 -c "import zipfile,json; z=zipfile.ZipFile('/tmp/langpack.xpi'); m=json.loads(z.read('manifest.json')); print(m['browser_specific_settings']['gecko']['id'])" 2>/dev/null || echo "langpack-pt-BR@thunderbird.mozilla.org")
+            cp /tmp/langpack.xpi "$BIN/distribution/extensions/$ID.xpi"
+            echo "Langpack pt-BR embutido: $ID"
+          fi
+          # Politicas: menu de Ferramentas (barra de menus) sempre visivel,
+          # idioma pt-BR, extensoes embutidas liberadas
+          cat > "$BIN/distribution/policies.json" <<'JSON'
+          {"policies":{"DisplayMenuBar":"always","Preferences":{"intl.locale.requested":{"Value":"pt-BR","Status":"default"},"xpinstall.signatures.required":{"Value":false,"Status":"default"},"extensions.autoDisableScopes":{"Value":0,"Status":"default"}}}}
+          JSON
+          # Atualizador pelo GitHub Releases (remove antiga, nunca duas versoes)
+          cp "$GITHUB_WORKSPACE/scripts/Atualizar Orion Email.ps1" "$BIN/"
+          cp "$GITHUB_WORKSPACE/scripts/Atualizar Orion Email.bat" "$BIN/"
+          echo "0.2.0" > "$BIN/orion-version.txt"
+          ls -la "$BIN/distribution" "$BIN/distribution/extensions"
+
+      - name: Empacotar (instalador .exe obrigatorio; plano B portatil)
         env:
-          MOZILLABUILD: C:\mozilla-build
+          MOZILLABUILD: C:\\mozilla-build
         run: |
           export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           cd /d/b/mozilla-esr153
-          # mach package pode falhar sem certificado de assinatura
-          # (aviso do Betterbird). Não derrubar o job por isso.
           ./mach package 2>&1 | tee -a ../build-orion.log || echo "AVISO: mach package falhou (assinatura?)"
           mkdir -p /d/b/saida
-          # Instalador, se gerado
-          cp obj-x86_64-pc-windows-msvc/dist/install/sea/*.installer.exe /d/b/saida/ 2>/dev/null || true
+          # CORRECAO do caminho: o instalador nem sempre fica em dist/install/sea/;
+          # procurar em toda a dist e renomear com nome claro.
+          find obj-x86_64-pc-windows-msvc/dist -iname "*.exe" -size +10M -print
+          INST=$(find obj-x86_64-pc-windows-msvc/dist -iname "*.installer.exe" | head -1)
+          if [ -z "$INST" ]; then INST=$(find obj-x86_64-pc-windows-msvc/dist/install -iname "*.exe" -size +10M 2>/dev/null | head -1); fi
+          if [ -n "$INST" ]; then cp "$INST" "/d/b/saida/Orion-Email-0.2.0-instalador.exe"; fi
           cp obj-x86_64-pc-windows-msvc/dist/*.zip /d/b/saida/ 2>/dev/null || true
-          # Plano B garantido: cliente portátil a partir de dist/bin
           if [ -d obj-x86_64-pc-windows-msvc/dist/bin ]; then
-            (cd obj-x86_64-pc-windows-msvc/dist && 7z a -tzip /d/b/saida/orion-email-windows-portatil.zip bin >/dev/null) || \
-            (cd obj-x86_64-pc-windows-msvc/dist && powershell -Command "Compress-Archive -Path bin -DestinationPath D:\b\saida\orion-email-windows-portatil.zip -Force")
+            (cd obj-x86_64-pc-windows-msvc/dist && 7z a -tzip /d/b/saida/orion-email-windows-portatil.zip bin >/dev/null) || true
           fi
           ls -lh /d/b/saida/
+          # Instalador e obrigatorio nesta versao: sem ele o job falha alto,
+          # em vez de entregar pacote incompleto em silencio.
+          test -s "/d/b/saida/Orion-Email-0.2.0-instalador.exe" || { echo "ERRO: instalador .exe nao foi gerado/encontrado"; exit 1; }
+
+      - name: Publicar release com download direto
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = '${{ inputs.tag }}'
+          $notas = @"
+          Orion Email 0.2.0 para Windows: interface em portugues (pt-BR), identidade Orion completa, menu de Ferramentas visivel, Freya IA integrada e atualizacao pelo GitHub (a versao antiga e removida na atualizacao, nunca ficam duas; suas contas sao preservadas).
+          Baixe Orion-Email-0.2.0-instalador.exe e instale. Sem assinatura digital: o Windows pode pedir confirmacao em Mais informacoes > Executar assim mesmo.
+          "@
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Orion Email 0.2.0 (Windows)" --notes $notas
+          }
+          gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber D:\b\saida\Orion-Email-0.2.0-instalador.exe D:\b\saida\orion-email-windows-portatil.zip
 
       - name: Guardar pacote Windows
         uses: actions/upload-artifact@v4
