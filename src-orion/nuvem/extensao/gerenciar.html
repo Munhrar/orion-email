@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Orion Nuvem — configurar</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; max-width: 560px; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  select, input { width: 100%; padding: 6px; box-sizing: border-box; }
+  .dica { color: #555; font-size: 0.9em; margin-top: 4px; }
+  button { margin-top: 16px; padding: 8px 18px; }
+  #estado { margin-top: 10px; font-weight: 600; }
+</style>
+</head>
+<body>
+<h2>Orion Nuvem — anexos grandes</h2>
+<p>Quando um anexo é grande, o Orion Email sobe o arquivo para a sua nuvem e
+coloca só o link na mensagem.</p>
+
+<label for="servico">Serviço</label>
+<select id="servico">
+  <option value="drive">Google Drive</option>
+  <option value="onedrive">OneDrive</option>
+  <option value="dropbox">Dropbox</option>
+  <option value="mega">MEGA</option>
+  <option value="pcloud">pCloud</option>
+  <option value="proton">Proton Drive</option>
+</select>
+
+<label for="modo">Como conectar</label>
+<select id="modo">
+  <option value="pasta">Pasta sincronizada do aplicativo (sem senha) — recomendado</option>
+  <option value="oauth">OAuth pela API oficial (Drive, OneDrive, Dropbox) — link automático</option>
+</select>
+
+<div id="bloco-pasta">
+  <label for="pasta">Pasta sincronizada no seu PC</label>
+  <input id="pasta" type="text" placeholder="Ex.: C:\Users\voce\OneDrive">
+  <p class="dica">O arquivo vai para a subpasta "Orion Email - Anexos" dentro dela e o
+  aplicativo do serviço sobe sozinho. Rode uma vez o
+  <b>"Configurar Orion Nuvem.bat"</b> da pasta do Orion Email: ele detecta as
+  pastas instaladas, cria a subpasta e instala o ajudante local.</p>
+  <label for="linkPasta">Link da pasta compartilhada (opcional)</label>
+  <input id="linkPasta" type="text" placeholder="Cole o link de compartilhamento da pasta Orion Email - Anexos">
+  <p class="dica">Pasta sincronizada não gera link sozinha. Compartilhe a pasta
+  "Orion Email - Anexos" no site do serviço e cole o link aqui: é ele que vai
+  nas mensagens. Para link automático de cada arquivo, use o modo OAuth.</p>
+</div>
+
+<div id="bloco-oauth" hidden>
+  <label for="clientId">Seu Client ID (grátis, criado por você)</label>
+  <input id="clientId" type="text" placeholder="Cole o Client ID do seu aplicativo">
+  <p class="dica">Nenhuma senha passa pelo Orion: o login é na página oficial do
+  serviço. Passo a passo para criar o Client ID em <b>docs/nuvem.md</b> do projeto.
+  MEGA, pCloud e Proton Drive não têm esse modo: use a pasta sincronizada.</p>
+</div>
+
+<button id="salvar">Salvar</button>
+<div id="estado"></div>
+<script src="gerenciar.js"></script>
+</body>
+</html>

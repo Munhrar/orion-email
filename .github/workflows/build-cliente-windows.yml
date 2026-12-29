@@ -173,7 +173,7 @@ jobs:
           ./mach build 2>&1 | tee -a ../build-orion.log
           df -h /c /d || true
 
-      - name: Preparar distribuicao (pt-BR, Freya IA, menu, atualizador)
+      - name: Preparar distribuicao (pt-BR, Freya IA, Orion Nuvem, menu, atualizador)
         run: |
           set -x
           BIN=/d/b/mozilla-esr153/obj-x86_64-pc-windows-msvc/dist/bin
@@ -181,6 +181,10 @@ jobs:
           mkdir -p "$BIN/distribution/extensions"
           # Freya IA embutida (xpi sem assinatura; build ja libera assinatura)
           (cd "$GITHUB_WORKSPACE/src-orion/freya-ia/extensao" && 7z a -tzip "$BIN/distribution/extensions/freya-ia@orion-email.xpi" manifest.json background.js popup.html popup.js freya-avatar.png >/dev/null)
+          # Orion Nuvem embutida: anexos grandes (Filelink) para Google Drive,
+          # OneDrive, Dropbox, MEGA, pCloud e Proton Drive (pasta sincronizada
+          # sem senha ou OAuth com o Client ID do usuario; docs/nuvem.md)
+          (cd "$GITHUB_WORKSPACE/src-orion/nuvem/extensao" && 7z a -tzip "$BIN/distribution/extensions/orion-nuvem@orion-email.xpi" manifest.json background.js gerenciar.html gerenciar.js orion-64.png >/dev/null)
           # Pacote de idioma pt-BR oficial da base 153 (interface em portugues)
           python3 - <<'PYEOF' || echo "AVISO: langpack pt-BR nao baixou"
           import json, urllib.request
@@ -198,14 +202,24 @@ jobs:
             cp /tmp/langpack.xpi "$BIN/distribution/extensions/$ID.xpi"
             echo "Langpack pt-BR embutido: $ID"
           fi
-          # Politicas: menu de Ferramentas (barra de menus) sempre visivel,
-          # idioma pt-BR, extensoes embutidas liberadas
+          # Politicas padrao (todas "default": o usuario pode mudar depois):
+          # menu de Ferramentas sempre visivel, pt-BR, extensoes embutidas
+          # liberadas; atualizador da base DESLIGADO (atualizacao e pelo
+          # GitHub, nunca virar Betterbird); sem telemetria/estudos; imagens
+          # remotas bloqueadas; sem pagina inicial da base; anexo acima de
+          # 100 MB sugere Orion Nuvem; ortografia pt-BR.
           cat > "$BIN/distribution/policies.json" <<'JSON'
-          {"policies":{"DisplayMenuBar":"always","Preferences":{"intl.locale.requested":{"Value":"pt-BR","Status":"default"},"xpinstall.signatures.required":{"Value":false,"Status":"default"},"extensions.autoDisableScopes":{"Value":0,"Status":"default"}}}}
+          {"policies":{"DisplayMenuBar":"always","DisableAppUpdate":true,"DisableTelemetry":true,"DisableFirefoxStudies":true,"DontCheckDefaultBrowser":true,"Preferences":{"intl.locale.requested":{"Value":"pt-BR","Status":"default"},"xpinstall.signatures.required":{"Value":false,"Status":"default"},"extensions.autoDisableScopes":{"Value":0,"Status":"default"},"datareporting.policy.dataSubmissionEnabled":{"Value":false,"Status":"default"},"toolkit.telemetry.enabled":{"Value":false,"Status":"default"},"app.shield.optoutstudies.enabled":{"Value":false,"Status":"default"},"mailnews.message_display.disable_remote_image":{"Value":true,"Status":"default"},"privacy.donottrackheader.enabled":{"Value":true,"Status":"default"},"mailnews.start_page.enabled":{"Value":false,"Status":"default"},"mail.compose.big_attachments.threshold_kb":{"Value":102400,"Status":"default"},"mail.compose.big_attachments.notify":{"Value":true,"Status":"default"},"mail.cloud_files.enabled":{"Value":true,"Status":"default"},"spellchecker.dictionary":{"Value":"pt-BR","Status":"default"},"mail.compose.attachment_reminder":{"Value":true,"Status":"default"},"mail.forward_message_mode":{"Value":2,"Status":"default"},"mail.inline_attachments":{"Value":true,"Status":"default"}}}}
           JSON
+          python3 -c "import json,sys; json.load(open(sys.argv[1])); print('policies.json valido')" "$BIN/distribution/policies.json"
           # Atualizador pelo GitHub Releases (remove antiga, nunca duas versoes)
           cp "$GITHUB_WORKSPACE/scripts/Atualizar Orion Email.ps1" "$BIN/"
           cp "$GITHUB_WORKSPACE/scripts/Atualizar Orion Email.bat" "$BIN/"
+          # Orion Nuvem: configurador das pastas sincronizadas + ajudante local
+          cp "$GITHUB_WORKSPACE/scripts/Configurar Orion Nuvem.ps1" "$BIN/"
+          cp "$GITHUB_WORKSPACE/scripts/Configurar Orion Nuvem.bat" "$BIN/"
+          cp "$GITHUB_WORKSPACE/scripts/orion-nuvem-host.ps1" "$BIN/"
+          cp "$GITHUB_WORKSPACE/scripts/orion-nuvem-host.bat" "$BIN/"
           echo "0.2.0" > "$BIN/orion-version.txt"
           ls -la "$BIN/distribution" "$BIN/distribution/extensions"
 
@@ -239,7 +253,7 @@ jobs:
         run: |
           $tag = '${{ inputs.tag }}'
           $notas = @"
-          Orion Email 0.2.0 para Windows: interface em portugues (pt-BR), identidade Orion completa, menu de Ferramentas visivel, Freya IA integrada e atualizacao pelo GitHub (a versao antiga e removida na atualizacao, nunca ficam duas; suas contas sao preservadas).
+          Orion Email 0.2.0 para Windows: interface em portugues (pt-BR), identidade Orion completa, menu de Ferramentas visivel, Freya IA integrada, Orion Nuvem para anexos grandes (Google Drive, OneDrive, Dropbox, MEGA, pCloud e Proton Drive por pasta sincronizada sem senha ou OAuth; rode uma vez o Configurar Orion Nuvem.bat da pasta do programa), privacidade reforcada (sem telemetria, imagens remotas bloqueadas) e atualizacao pelo GitHub (a versao antiga e removida na atualizacao, nunca ficam duas; suas contas sao preservadas).
           Baixe Orion-Email-0.2.0-instalador.exe e instale. Sem assinatura digital: o Windows pode pedir confirmacao em Mais informacoes > Executar assim mesmo.
           "@
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null

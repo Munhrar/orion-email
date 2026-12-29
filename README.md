@@ -42,3 +42,17 @@ avatar, barra de menus (Ferramentas) sempre visível e auto-atualização pelo
 GitHub Releases: a Freya avisa da versão nova e o "Atualizar Orion Email.bat"
 na pasta do programa baixa, remove a versão antiga (perfil preservado) e
 instala a nova — nunca ficam duas versões instaladas.
+
+**Orion Nuvem (anexos grandes, Filelink):** Google Drive, OneDrive, Dropbox,
+MEGA, pCloud e Proton Drive. Modo pasta sincronizada sem senha (rode uma vez
+o "Configurar Orion Nuvem.bat" da pasta do programa; ele detecta as pastas,
+cria "Orion Email - Anexos" e registra o ajudante local) ou modo OAuth com o
+seu próprio Client ID para Drive/OneDrive/Dropbox, com link automático por
+arquivo. Detalhes e limites honestos em `docs/nuvem.md`. Anexo acima de
+100 MB sugere subir para a nuvem.
+
+**Padrões seguros:** atualizador da base desligado (atualização só pelo
+GitHub, nunca vira Betterbird), sem telemetria nem estudos, imagens remotas
+bloqueadas até liberar, sem página inicial da base, ortografia pt-BR,
+lembrete de anexo e encaminhar embutido. Tudo como padrão: o usuário pode
+mudar nas configurações.
