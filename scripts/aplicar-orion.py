@@ -26,6 +26,29 @@ TROCAS = [
 ]
 ICONES = os.path.join(PROJ, "assets", "icones")
 
+def trocar_nomes_bytes(dados):
+    # URLs da base primeiro (senao viram dominio inexistente)
+    dados = re.sub(rb"https?://[^\s\"']*betterbird[^\s\"']*",
+                   b"https://github.com/Munhrar/orion-email", dados, flags=re.I)
+    dados = re.sub(rb"https?://[^\s\"']*thunderbird[^\s\"']*",
+                   b"https://github.com/Munhrar/orion-email", dados, flags=re.I)
+    for a, b in TROCAS:
+        dados = dados.replace(a.encode(), b.encode())
+    # qualquer outra caixa (BetterBird, BETTERBIRD parcial etc.)
+    dados = re.sub(rb"betterbird", b"Orion Email", dados, flags=re.I)
+    dados = re.sub(rb"thunderbird", b"Orion Email", dados, flags=re.I)
+    return dados
+
+def trocar_nomes_arquivo(caminho):
+    with open(caminho, "rb") as f:
+        dados = f.read()
+    novo = trocar_nomes_bytes(dados)
+    if novo != dados:
+        with open(caminho, "wb") as f:
+            f.write(novo)
+        return True
+    return False
+
 def icone_para(nome):
     m = re.search(r"(\d+)", nome)
     tam = m.group(1) if m else "256"
@@ -44,19 +67,9 @@ for raiz, dirs, arquivos in os.walk(destino):
         if baixo.endswith((".svg", ".icns")):
             continue  # Windows nao usa; manter nao quebra o build
         try:
-            with open(caminho, encoding="utf-8", errors="strict") as f:
-                texto = f.read()
-        except (UnicodeDecodeError, IsADirectoryError):
+            trocar_nomes_arquivo(caminho)
+        except IsADirectoryError:
             continue
-        novo = texto
-        for a, b in TROCAS:
-            novo = novo.replace(a, b)
-        # URLs do Betterbird nao devem aparecer na interface
-        novo = re.sub(r"https?://[^\s\"']*betterbird[^\s\"']*",
-                      "https://github.com/Munhrar/orion-email", novo, flags=re.I)
-        if novo != texto:
-            with open(caminho, "w", encoding="utf-8", newline="\n") as f:
-                f.write(novo)
     # renomear arquivos/pastas com betterbird/thunderbird no nome
     for nome in list(dirs) + list(arquivos):
         if "betterbird" in nome.lower() or "thunderbird" in nome.lower():
@@ -97,15 +110,10 @@ for caminho in alvos:
     if caminho.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")):
         continue
     try:
-        texto = open(caminho, encoding="utf-8").read()
-    except (UnicodeDecodeError, IsADirectoryError):
+        if trocar_nomes_arquivo(caminho):
+            trocados += 1
+    except IsADirectoryError:
         continue
-    novo = texto
-    for a, b in TROCAS:
-        novo = novo.replace(a, b)
-    if novo != texto:
-        open(caminho, "w", encoding="utf-8", newline="\n").write(novo)
-        trocados += 1
 print(f"Textos de locale/instalador com nome Orion: {trocados} arquivos")
 
 # Conferencia dura: nada de Betterbird nos textos visiveis.
@@ -114,7 +122,7 @@ for caminho in alvos:
     if caminho.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")):
         continue
     try:
-        if "betterbird" in open(caminho, encoding="utf-8", errors="ignore").read().lower():
+        if b"betterbird" in open(caminho, "rb").read().lower():
             sobrou.append(os.path.relpath(caminho, SRC))
     except IsADirectoryError:
         pass
