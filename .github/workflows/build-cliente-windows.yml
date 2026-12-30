@@ -200,7 +200,7 @@ jobs:
           # Pacote de idioma pt-BR oficial da base 153 (interface em portugues)
           python3 - <<'PYEOF'
           import json, urllib.request
-          api = "https://addons.thunderbird.net/api/v5/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
+          api = "https://addons.thunderbird.net/api/v4/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
           dados = json.load(urllib.request.urlopen(api))
           versoes = [v for v in dados.get("results", []) if str(v.get("version","")).startswith("153.")]
           if not versoes: raise SystemExit("sem langpack 153")
