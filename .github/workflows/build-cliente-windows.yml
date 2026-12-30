@@ -204,7 +204,7 @@ jobs:
           dados = json.load(urllib.request.urlopen(api))
           versoes = [v for v in dados.get("results", []) if str(v.get("version","")).startswith("153.")]
           if not versoes: raise SystemExit("sem langpack 153")
-          arquivo = versoes[0]["file"]
+          arquivo = versoes[0]["files"][0]
           url = arquivo["url"] if isinstance(arquivo, dict) else arquivo
           urllib.request.urlretrieve(url, "/tmp/langpack.xpi")
           print("Langpack baixado:", versoes[0]["version"], url)
