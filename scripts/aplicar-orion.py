@@ -11,7 +11,9 @@ def aplicar_identidade_binario(raiz="."):
         if t!=o: open(fp,"w",encoding="utf-8").write(t)
         print("identidade:",rel)
     aspas="["+Q+A+"]"
-    troca("comm/mail/moz.configure",[("(MOZ_APP_NAME.*?)"+aspas+"(?:betterbird|thunderbird)"+aspas,lambda m:m.group(1)+Q+"orion-email"+Q),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("(MOZ_APP_DISPLAYNAME.*?)"+aspas+"[^"+Q+A+"]*"+aspas,lambda m:m.group(1)+Q+"Orion Email"+Q)])
+    troca("comm/mail/moz.configure",[("(MOZ_APP_NAME.*?)"+aspas+"(?:betterbird|thunderbird)"+aspas,lambda m:m.group(1)+Q+"orion-email"+Q),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("(MOZ_APP_DISPLAYNAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+"Orion Email"+Q)])
+    troca("comm/mail/moz.configure",[("(MOZ_APP_BASENAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion Email'+Q),("(MOZ_APP_VENDOR.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion'+Q)])
+    troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_VENDOR=).*$",lambda m:m.group(1)+'Orion')])
     troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_NAME=).*$",lambda m:m.group(1)+"orion-email"),("(?m)^(MOZ_APP_BASENAME=).*$",lambda m:m.group(1)+"OrionEmail"),("(?m)^(MOZ_APP_DISPLAYNAME=).*$",lambda m:m.group(1)+Q+"Orion Email"+Q),("(?m)^(MOZ_BRANDING_DIRECTORY=).*$",lambda m:m.group(1)+"comm/mail/branding/orion"),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion")])
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
         dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
@@ -166,4 +168,4 @@ if sobrou:
     sys.exit("ERRO: ainda ha Betterbird em textos visiveis: " + ", ".join(sobrou[:20]))
 print("OK: nenhum Betterbird nos textos de locale/instalador/branding")
 
-aplicar_identidade_binario()
+aplicar_identidade_binario(SRC)

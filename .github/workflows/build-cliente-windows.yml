@@ -227,6 +227,7 @@ jobs:
               out.writestr(item,data)
           out.close(); z.close(); shutil.move(tmp,src); print("langpack validado",g.get("id"),m.get("version"))
           PYEOF
+          cp langpack.xpi "$BIN/distribution/extensions/$ID.xpi"
           echo "Langpack pt-BR embutido e conferido: $ID"
           # Icone Orion dentro do programa (atalhos do instalador usam ele)
           cp "$GITHUB_WORKSPACE/assets/icones/orion.ico" "$BIN/orion-email.ico"
@@ -299,6 +300,7 @@ jobs:
           Get-ChildItem $binFinal -Filter "*.gtest" -ErrorAction SilentlyContinue | Remove-Item -Force
           Get-ChildItem $binFinal -Filter "*.bat" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Atualizar|Configurar" } | Remove-Item -Force
           $redist = $env:WIN32_REDIST_DIR
+          if (-not $redist -or -not (Test-Path $redist)) { $redist = (Get-ChildItem "C:/Program Files/Microsoft Visual Studio" -Recurse -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "Redist\\MSVC\\[^\\]+\\x64\\" } | Sort-Object FullName | Select-Object -Last 1).FullName }
           if ($redist -and (Test-Path $redist)) { Copy-Item -Force (Join-Path $redist "*.dll") $binFinal -ErrorAction SilentlyContinue }
           foreach ($dll in @("vcruntime140.dll","msvcp140.dll")) { if (-not (Test-Path (Join-Path $binFinal $dll))) { Write-Warning "$dll nao encontrada (WIN32_REDIST_DIR=$redist)" } }
           $deps = Join-Path $binFinal "dependentlibs.list"
