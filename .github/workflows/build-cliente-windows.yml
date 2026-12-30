@@ -313,7 +313,7 @@ jobs:
           $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           if (-not (Test-Path $makensis)) { throw 'NSIS nao instalou' }
           Push-Location "$env:GITHUB_WORKSPACE\installer"
-          & $makensis "/DBIN=$BIN" "/DEXE=orion-email.exe "/DVERSAO=0.3.1" orion-email.nsi
+          & $makensis "/DBIN=$BIN" "/DEXE=orion-email.exe" "/DVERSAO=0.3.1" orion-email.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis falhou: $LASTEXITCODE" }
           Pop-Location
           Copy-Item "$env:GITHUB_WORKSPACE\installer\Orion-Email-0.3.1-instalador.exe" 'D:\b\saida\' -Force

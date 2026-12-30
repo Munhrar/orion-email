@@ -20,6 +20,15 @@ def aplicar_identidade_binario(raiz="."):
     troca('comm/mail/moz.configure',[(r'(MOZ_APP_PROFILE.*?)Thunderbird',r'\g<1>Orion Email'),(r'(MOZ_APP_PROFILE.*?)thunderbird',r'\g<1>orion-email'),(r'(MOZ_APPUPDATE_HOST.*?aus\.)thunderbird\.net',r'\g<1>orion-email.invalid')])
     troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_VENDOR=).*$",lambda m:m.group(1)+'Orion')])
     troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_NAME=).*$",lambda m:m.group(1)+"orion-email"),("(?m)^(MOZ_APP_BASENAME=).*$",lambda m:m.group(1)+"OrionEmail"),("(?m)^(MOZ_APP_DISPLAYNAME=).*$",lambda m:m.group(1)+Q+"Orion Email"+Q),("(?m)^(MOZ_BRANDING_DIRECTORY=).*$",lambda m:m.group(1)+"comm/mail/branding/orion"),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion")])
+    # Restos que derrubaram a exec. 15 (ERRO FATAL em moz.configure):
+    # MOZ_APP_UA_NAME (nome visivel no User-Agent), MOZ_APP_VENDOR da base,
+    # a funcao de branding oficial (retorno p/ branding/betterbird), o
+    # MOZ_APP_ID eu.betterbird e o reason. Trocar pela identidade Orion;
+    # a trava abaixo continua igual, sem afrouxar.
+    troca("comm/mail/moz.configure",[("(MOZ_APP_UA_NAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+A+"Orion Email"+A),("(MOZ_APP_VENDOR.*?)"+aspas+"(?:Betterbird|Thunderbird)[^"+Q+A+"]*"+aspas,lambda m:m.group(1)+A+"Orion"+A),(r"(?:thunderbird|betterbird)_official_branding","orion_official_branding"),(r"comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("return "+Q+"(?:betterbird|thunderbird)"+Q,"return "+Q+"orion"+Q),(r"eu\.betterbird","eu.orion-email"),("(reason="+Q+")[^"+Q+"]*(?:Betterbird|Thunderbird)[^"+Q+"]*("+Q+")",r"\g<1>Orion Email branding\g<2>")])
+    # confvars: diretorio OFICIAL de branding tambem apontava p/ a base;
+    # sem trocar, a trava derrubaria no arquivo seguinte.
+    troca("comm/mail/confvars.sh",[(r"(?m)^(MOZ_OFFICIAL_BRANDING_DIRECTORY=).*$",lambda m:m.group(1)+"comm/mail/branding/orion")])
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
         dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
         for f in files:
