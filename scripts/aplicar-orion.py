@@ -13,6 +13,11 @@ def aplicar_identidade_binario(raiz="."):
     aspas="["+Q+A+"]"
     troca("comm/mail/moz.configure",[("(MOZ_APP_NAME.*?)"+aspas+"(?:betterbird|thunderbird)"+aspas,lambda m:m.group(1)+Q+"orion-email"+Q),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("(MOZ_APP_DISPLAYNAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+"Orion Email"+Q)])
     troca("comm/mail/moz.configure",[("(MOZ_APP_BASENAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion Email'+Q),("(MOZ_APP_VENDOR.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion'+Q)])
+    # MOZ_APP_PROFILE (pasta do perfil) e MOZ_APPUPDATE_HOST tambem sao
+    # identidade: sem trocar, a trava abaixo derruba a execucao (n. 14),
+    # o perfil nasceria como Thunderbird e o atualizador apontaria para
+    # o servidor da base. Atualizacao do Orion e pelo GitHub.
+    troca('comm/mail/moz.configure',[(r'(MOZ_APP_PROFILE.*?)Thunderbird',r'\g<1>Orion Email'),(r'(MOZ_APP_PROFILE.*?)thunderbird',r'\g<1>orion-email'),(r'(MOZ_APPUPDATE_HOST.*?aus\.)thunderbird\.net',r'\g<1>orion-email.invalid')])
     troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_VENDOR=).*$",lambda m:m.group(1)+'Orion')])
     troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_NAME=).*$",lambda m:m.group(1)+"orion-email"),("(?m)^(MOZ_APP_BASENAME=).*$",lambda m:m.group(1)+"OrionEmail"),("(?m)^(MOZ_APP_DISPLAYNAME=).*$",lambda m:m.group(1)+Q+"Orion Email"+Q),("(?m)^(MOZ_BRANDING_DIRECTORY=).*$",lambda m:m.group(1)+"comm/mail/branding/orion"),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion")])
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
@@ -27,13 +32,17 @@ def aplicar_identidade_binario(raiz="."):
                 n=n.replace("MOZ_APP_NAME == "+Q+velho+Q,"MOZ_APP_NAME == "+Q+"orion-email"+Q)
                 n=n.replace("MOZ_APP_NAME == "+A+velho+A,"MOZ_APP_NAME == "+A+"orion-email"+A)
             if n!=t: open(fp,"w",encoding="utf-8").write(n);print("MOZ_APP_NAME:",fp)
+    # MOZ_THUNDERBIRD e a flag interna de compilacao do modulo mail (o
+    # codigo da base testa esse define); nao e nome visivel nem identidade
+    # do produto, por isso so esse token exato sai da trava abaixo.
+    # Qualquer outro Betterbird/Thunderbird continua derrubando.
     alvos=["comm/mail/moz.configure","comm/mail/confvars.sh","comm/mail/branding/orion/configure.sh","comm/mail/branding/orion/locales/en-US/brand.ftl","comm/mail/branding/orion/locales/en-US/brand.properties"]
     achou=0
     for rel in alvos:
         fp=os.path.join(raiz,rel)
         if not os.path.exists(fp): print("AVISO ausente",rel);continue
         achou+=1;t=open(fp,encoding="utf-8",errors="ignore").read()
-        linhas=[l for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
+        linhas=[l.replace("MOZ_THUNDERBIRD","") for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
         if _re.search("betterbird|thunderbird",chr(10).join(linhas),_re.I): raise SystemExit("ERRO FATAL: sobrou Betterbird/Thunderbird em "+rel)
     if achou==0: raise SystemExit("ERRO FATAL: conferencia branding nao achou arquivos")
     print("OK identidade: orion-email/Orion Email branding/orion")
