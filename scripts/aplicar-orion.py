@@ -20,8 +20,8 @@ if os.path.isdir(destino):
 shutil.copytree(origem, destino)
 
 TROCAS = [
-    ("Betterbird", "Orion Email"), ("BETTERBIRD", "ORION EMAIL"),
-    ("betterbird", "orion-email"), ("BetterBird", "Orion Email"),
+    ("Betterbird", "Orion Email"), ("BETTERBIRD", "ORION_EMAIL"), ("THUNDERBIRD", "ORION_EMAIL"),
+    ("betterbird", "orion-email"), ("BETTERBIRD", "ORION_EMAIL"), ("THUNDERBIRD", "ORION_EMAIL"),
     ("Thunderbird", "Orion Email"), ("thunderbird", "orion-email"),
 ]
 ICONES = os.path.join(PROJ, "assets", "icones")
@@ -33,7 +33,7 @@ def trocar_nomes_bytes(dados):
     dados = re.sub(rb"https?://[^\s\"']*thunderbird[^\s\"']*",
                    b"https://github.com/Munhrar/orion-email", dados, flags=re.I)
     for a, b in TROCAS:
-        dados = dados.replace(a.encode(), b.encode())
+        dados = re.sub(rb"(?i)(?<=[A-Za-z0-9_])(?:betterbird|thunderbird)|(?:betterbird|thunderbird)(?=[A-Za-z0-9_])", b"OrionEmail", dados).replace(a.encode(), b.encode())  # identificador nao pode ter espaco (quebra NSIS)
     # qualquer outra caixa (BetterBird, BETTERBIRD parcial etc.)
     dados = re.sub(rb"betterbird", b"Orion Email", dados, flags=re.I)
     dados = re.sub(rb"thunderbird", b"Orion Email", dados, flags=re.I)
@@ -101,7 +101,7 @@ for padrao in ("comm/mail/locales/en-US/**/*.ftl",
                "comm/mail/locales/en-US/**/*.dtd",
                "comm/mail/installer/**/*.nsh",
                "comm/mail/installer/**/*.nsi",
-               "comm/mail/installer/**/*.in",
+               "comm/mail/installer/**/*.nsi.in",  # so defines; *.in generico quebra manifesto
                "comm/mail/branding/orion/**/*"):
     alvos += [a for a in glob.glob(os.path.join(SRC, padrao), recursive=True)
               if os.path.isfile(a)]
