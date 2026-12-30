@@ -1,1 +1,38 @@
-{"background":{"scripts":["background.js"]},"browser_specific_settings":{"gecko":{"id":"orion-nuvem@orion-email","strict_min_version":"128.0"}},"cloud_file":{"management_url":"gerenciar.html","name":"Orion Nuvem (Drive, OneDrive, Dropbox, MEGA, pCloud, Proton)","reuse_uploads":false},"description":"Anexos grandes pela nuvem (Filelink): Google Drive, OneDrive, Dropbox, MEGA, pCloud e Proton Drive, por pasta sincronizada sem senha ou OAuth com seu proprio Client ID.","icons":{"64":"orion-64.png"},"manifest_version":2,"name":"Orion Nuvem — anexos grandes","permissions":["storage","notifications","nativeMessaging","identity","https://www.googleapis.com/*","https://oauth2.googleapis.com/*","https://graph.microsoft.com/*","https://login.microsoftonline.com/*","https://content.dropboxapi.com/*","https://api.dropboxapi.com/*","https://www.dropbox.com/*"],"version":"0.3.0"}
+{
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "orion-nuvem@orion-email",
+      "strict_min_version": "128.0"
+    }
+  },
+  "cloud_file": {
+    "management_url": "gerenciar.html",
+    "name": "Orion Nuvem (Drive, OneDrive, Dropbox, MEGA, pCloud, Proton)",
+    "reuse_uploads": false
+  },
+  "description": "Anexos grandes pela nuvem (Filelink): Google Drive, OneDrive, Dropbox, MEGA, pCloud e Proton Drive, por pasta sincronizada sem senha ou OAuth com seu proprio Client ID.",
+  "icons": {
+    "64": "orion-64.png"
+  },
+  "manifest_version": 2,
+  "name": "Orion Nuvem — anexos grandes",
+  "permissions": [
+    "storage",
+    "notifications",
+    "nativeMessaging",
+    "identity",
+    "https://www.googleapis.com/*",
+    "https://oauth2.googleapis.com/*",
+    "https://graph.microsoft.com/*",
+    "https://login.microsoftonline.com/*",
+    "https://content.dropboxapi.com/*",
+    "https://api.dropboxapi.com/*",
+    "https://www.dropbox.com/*"
+  ],
+  "version": "0.3.1"
+}

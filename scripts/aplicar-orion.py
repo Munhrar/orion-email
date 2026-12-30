@@ -1,4 +1,40 @@
 #!/usr/bin/env python3
+
+def aplicar_identidade_binario(raiz="."):
+    import os,re as _re
+    Q=chr(34);A=chr(39)
+    def troca(rel,pares):
+        fp=os.path.join(raiz,rel)
+        if not os.path.exists(fp): raise SystemExit("ERRO: nao encontrado "+rel)
+        t=open(fp,encoding="utf-8",errors="ignore").read();o=t
+        for a,b in pares: t=_re.sub(a,b,t)
+        if t!=o: open(fp,"w",encoding="utf-8").write(t)
+        print("identidade:",rel)
+    aspas="["+Q+A+"]"
+    troca("comm/mail/moz.configure",[("(MOZ_APP_NAME.*?)"+aspas+"(?:betterbird|thunderbird)"+aspas,lambda m:m.group(1)+Q+"orion-email"+Q),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("(MOZ_APP_DISPLAYNAME.*?)"+aspas+"[^"+Q+A+"]*"+aspas,lambda m:m.group(1)+Q+"Orion Email"+Q)])
+    troca("comm/mail/confvars.sh",[("(?m)^(MOZ_APP_NAME=).*$",lambda m:m.group(1)+"orion-email"),("(?m)^(MOZ_APP_BASENAME=).*$",lambda m:m.group(1)+"OrionEmail"),("(?m)^(MOZ_APP_DISPLAYNAME=).*$",lambda m:m.group(1)+Q+"Orion Email"+Q),("(?m)^(MOZ_BRANDING_DIRECTORY=).*$",lambda m:m.group(1)+"comm/mail/branding/orion"),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion")])
+    for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
+        dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
+        for f in files:
+            if not f.endswith((".py",".configure",".sh",".js",".mjs")): continue
+            fp=os.path.join(base,f)
+            try: t=open(fp,encoding="utf-8",errors="ignore").read()
+            except OSError: continue
+            n=t
+            for velho in ("betterbird","thunderbird"):
+                n=n.replace("MOZ_APP_NAME == "+Q+velho+Q,"MOZ_APP_NAME == "+Q+"orion-email"+Q)
+                n=n.replace("MOZ_APP_NAME == "+A+velho+A,"MOZ_APP_NAME == "+A+"orion-email"+A)
+            if n!=t: open(fp,"w",encoding="utf-8").write(n);print("MOZ_APP_NAME:",fp)
+    alvos=["comm/mail/moz.configure","comm/mail/confvars.sh","comm/mail/branding/orion/configure.sh","comm/mail/branding/orion/locales/en-US/brand.ftl","comm/mail/branding/orion/locales/en-US/brand.properties"]
+    achou=0
+    for rel in alvos:
+        fp=os.path.join(raiz,rel)
+        if not os.path.exists(fp): print("AVISO ausente",rel);continue
+        achou+=1;t=open(fp,encoding="utf-8",errors="ignore").read()
+        linhas=[l for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
+        if _re.search("betterbird|thunderbird",chr(10).join(linhas),_re.I): raise SystemExit("ERRO FATAL: sobrou Betterbird/Thunderbird em "+rel)
+    if achou==0: raise SystemExit("ERRO FATAL: conferencia branding nao achou arquivos")
+    print("OK identidade: orion-email/Orion Email branding/orion")
 """Aplica a identidade Orion sobre a árvore Betterbird/Thunderbird 153 já
 com os patches aplicados, ANTES do mach configure.
 
@@ -84,7 +120,7 @@ for nome in os.listdir(destino):
 print("=== branding/orion ===")
 print("\n".join(sorted(os.listdir(destino))))
 if "Orion Email" not in conf:
-    print("ERRO: configure do branding sem 'Orion Email'; conteudo:")
+    raise SystemExit("ERRO: configure do branding sem 'Orion Email'; conteudo:")
     print(conf[:2000])
 else:
     print("OK: identidade Orion Email no branding")
@@ -129,3 +165,5 @@ for caminho in alvos:
 if sobrou:
     sys.exit("ERRO: ainda ha Betterbird em textos visiveis: " + ", ".join(sobrou[:20]))
 print("OK: nenhum Betterbird nos textos de locale/instalador/branding")
+
+aplicar_identidade_binario()

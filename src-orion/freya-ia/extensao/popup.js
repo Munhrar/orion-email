@@ -1,4 +1,4 @@
-// Freya IA — painel do Orion Email v0.3.0 (pt-BR).
+// Freya IA — painel do Orion Email v0.3.1 (pt-BR).
 const resp = document.getElementById("resposta");
 const $ = id => document.getElementById(id);
 const mostrar = t => { resp.textContent = t; };
@@ -173,3 +173,21 @@ $("salvar-ia").onclick = async () => {
   });
   mostrar("IA salva. Endpoint vazio = Ollama local.");
 };
+
+
+// v0.3.1: atualizar e configurar nuvem DENTRO do programa (sem .bat solto)
+(function(){
+  const api=(typeof browser!=="undefined"?browser:chrome);
+  const status=document.getElementById("orion-acoes-status");
+  async function chamar(tipo,msg){
+    if(status)status.textContent=msg;
+    try{
+      const r=await api.runtime.sendNativeMessage("orion_nuvem",{tipo});
+      if(status)status.textContent=(r&&r.mensagem)?r.mensagem:"Pronto.";
+    }catch(e){ if(status)status.textContent="Nao consegui: "+(e&&e.message?e.message:e)+" Reinicie o Orion Email e tente de novo."; }
+  }
+  const a=document.getElementById("btn-atualizar-orion");
+  const c=document.getElementById("btn-configurar-nuvem");
+  if(a)a.addEventListener("click",()=>chamar("atualizar-orion","Procurando atualizacao..."));
+  if(c)c.addEventListener("click",()=>chamar("configurar-nuvem","Procurando suas pastas sincronizadas..."));
+})();

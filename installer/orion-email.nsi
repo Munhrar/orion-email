@@ -11,11 +11,12 @@ SetCompressor /SOLID lzma
 !ifndef BIN
   !error "Defina BIN (pasta do programa compilado)"
 !endif
-!ifndef EXE
-  !define EXE "orion-email.exe"
+!ifdef EXE
+  !undef EXE
 !endif
+!define EXE "orion-email.exe"
 !ifndef VERSAO
-  !define VERSAO "0.3.0"
+  !define VERSAO "0.3.1"
 !endif
 
 !include "MUI2.nsh"
@@ -48,7 +49,7 @@ ShowUninstDetails show
 ; Portugues (Brasil) e o unico idioma do instalador.
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
-VIProductVersion "0.3.0.0"
+VIProductVersion "0.3.1.0"
 VIAddVersionKey /LANG=1046 "ProductName" "Orion Email"
 VIAddVersionKey /LANG=1046 "FileDescription" "Instalador do Orion Email"
 VIAddVersionKey /LANG=1046 "CompanyName" "Orion"
@@ -62,21 +63,23 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Orion Email - codigo aberto (MPL-2.
 Function RemoverAntiga
   ; Fecha o programa se estiver aberto
   nsExec::ExecToLog 'taskkill /IM "${EXE}" /F'
-  nsExec::ExecToLog 'taskkill /IM "betterbird.exe" /F'
-  nsExec::ExecToLog 'taskkill /IM "thunderbird.exe" /F'
   Sleep 800
   ; Desinstaladores registrados (Orion antigo / base)
   ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Orion Email" "UninstallString"
   ${If} $0 != ""
     ExecWait '$0 /S _?=$INSTDIR'
   ${EndIf}
-  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Betterbird" "UninstallString"
-  ${If} $0 != ""
-    ExecWait '$0 /S'
-  ${EndIf}
   ; Limpa a pasta de destino antes de copiar (atualizacao por cima)
   ${If} $INSTDIR != ""
-    RMDir /r "$INSTDIR"
+    ${If} ${FileExists} "$INSTDIR\orion-version.txt"
+    ${OrIf} ${FileExists} "$INSTDIR\Desinstalar Orion Email.exe"
+      RMDir /r "$INSTDIR"
+    ${ElseIf} ${FileExists} "$INSTDIR\orion-email.exe"
+      RMDir /r "$INSTDIR"
+    ${ElseIf} ${FileExists} "$INSTDIR\*.exe"
+      MessageBox MB_OK|MB_ICONSTOP "A pasta escolhida ja contem arquivos e nao e uma instalacao do Orion Email. Escolha outra pasta. Nada foi apagado."
+      Abort
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -88,6 +91,26 @@ Section "Orion Email" SecPrincipal
   ; Icone do Orion junto ao programa (atalhos usam ele)
   File "/oname=orion-email.ico" "..\assets\icones\orion.ico"
   WriteUninstaller "$INSTDIR\Desinstalar Orion Email.exe"
+  Delete "$INSTDIR\Atualizar Orion Email.bat"
+  Delete "$INSTDIR\Configurar Orion Nuvem.bat"
+  ; Cliente de e-mail padrao / mailto
+  WriteRegStr HKLM "Software\Clients\Mail\Orion Email" "" "Orion Email"
+  WriteRegStr HKLM "Software\Clients\Mail\Orion Email\Capabilities" "ApplicationName" "Orion Email"
+  WriteRegStr HKLM "Software\Clients\Mail\Orion Email\Capabilities" "ApplicationDescription" "Cliente de e-mail Orion Email"
+  WriteRegStr HKLM "Software\Clients\Mail\Orion Email\Capabilities\URLAssociations" "mailto" "OrionEmail.mailto"
+  WriteRegStr HKLM "Software\Clients\Mail\Orion Email\Capabilities\FileAssociations" ".eml" "OrionEmail.eml"
+  WriteRegStr HKLM "Software\RegisteredApplications" "Orion Email" "Software\Clients\Mail\Orion Email\Capabilities"
+  WriteRegStr HKLM "Software\Classes\OrionEmail.mailto" "" "URL:Orion Email"
+  WriteRegStr HKLM "Software\Classes\OrionEmail.mailto" "URL Protocol" ""
+  WriteRegStr HKLM "Software\Classes\OrionEmail.mailto\shell\open\command" "" '"$INSTDIR\orion-email.exe" -compose "%1"'
+  WriteRegStr HKLM "Software\Classes\OrionEmail.eml" "" "Mensagem de e-mail (Orion Email)"
+  WriteRegStr HKLM "Software\Classes\OrionEmail.eml\shell\open\command" "" '"$INSTDIR\orion-email.exe" "%1"'
+  ; Ajudante interno (native messaging) - nao e para o usuario clicar
+  CreateDirectory "$INSTDIR\orion-interno"
+  FileOpen $1 "$INSTDIR\orion-interno\orion-nuvem-host.json" w
+  FileWrite $1 '{ "name": "orion_nuvem", "description": "Ajudante interno do Orion Email", "path": "orion-nuvem-host.bat", "type": "stdio", "allowed_extensions": ["freya-ia@orion-email", "orion-nuvem@orion-email"] }'
+  FileClose $1
+  WriteRegStr HKLM "Software\Mozilla\NativeMessagingHosts\orion_nuvem" "" "$INSTDIR\orion-interno\orion-nuvem-host.json"
 
   ; Atalhos com icone Orion
   CreateShortcut "$DESKTOP\Orion Email.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\orion-email.ico"
@@ -112,7 +135,13 @@ SectionEnd
 Section "Uninstall"
   nsExec::ExecToLog 'taskkill /IM "${EXE}" /F'
   Sleep 500
-  RMDir /r "$INSTDIR"
+  ${If} ${FileExists} "$INSTDIR\orion-version.txt"
+  ${OrIf} ${FileExists} "$INSTDIR\Desinstalar Orion Email.exe"
+    RMDir /r "$INSTDIR"
+  ${Else}
+    MessageBox MB_OK|MB_ICONSTOP "Esta pasta nao parece ser do Orion Email. Nada foi apagado."
+    Abort
+  ${EndIf}
   Delete "$DESKTOP\Orion Email.lnk"
   RMDir /r "$SMPROGRAMS\Orion Email"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Orion Email"

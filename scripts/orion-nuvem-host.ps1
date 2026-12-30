@@ -45,7 +45,17 @@ try {
         $msg = Ler-Mensagem
         if ($null -eq $msg) { break }
         switch ($msg.tipo) {
-            'inicio' {
+            'atualizar-orion' {
+            $script = Join-Path $PSScriptRoot 'atualizar-orion-email.ps1'
+            Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$script -WindowStyle Hidden
+            Enviar-Mensagem @{ tipo = 'resposta'; ok = $true; mensagem = 'Atualizacao iniciada. O Orion Email vai fechar e reabrir atualizado.' }
+        }
+        'configurar-nuvem' {
+            $script = Join-Path $PSScriptRoot 'configurar-orion-nuvem.ps1'
+            $saida = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script 2>&1 | Out-String
+            Enviar-Mensagem @{ tipo = 'resposta'; ok = ($saida -match 'ok.:true'); mensagem = $saida.Trim() }
+        }
+        'inicio' {
                 $pasta = [string]$msg.pasta
                 # So o nome do arquivo, sem caminho (nada de escapar da pasta)
                 $nome = [IO.Path]::GetFileName([string]$msg.nome)

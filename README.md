@@ -77,3 +77,6 @@ principal), calendário e contatos da base, várias contas numa caixa só
 (pastas unificadas), aviso de leitura padrão, anexo acima de 100 MB
 sugere Orion Nuvem, menu Ferramentas visível, auto-atualização pelo
 GitHub removendo a antiga. Mantido `--disable-mapi` (correção do build 5).
+
+## Versao 0.3.1 (build Windows)
+Correcoes da auditoria: executavel orion-email.exe de verdade (atalhos nao chamam mais ferramenta de console), identidade Orion e pt-BR na tela de boas-vindas, teste de fumaca com screenshot antes de publicar, e os botoes "Atualizar o Orion Email" e "Configurar a nuvem de anexos" dentro do programa (painel da Freya), sem arquivos .bat soltos na pasta de instalacao.

@@ -1,4 +1,4 @@
-// Freya IA — fundo do Orion Email v0.3.0.
+// Freya IA — fundo do Orion Email v0.3.1.
 // - Avisa atualização do GitHub (antiga removida na instalação, nunca duas).
 // - Lembretes de responder / envio agendado (alarmes).
 // - Aviso de email importante (remetentes VIP e palavras-chave).
@@ -7,7 +7,7 @@
 // - Lembrete semanal de backup das contas.
 // A Freya nunca envia email sozinha.
 const REPO = "Munhrar/orion-email";
-const VERSAO_ATUAL = "0.3.0";
+const VERSAO_ATUAL = "0.3.1";
 
 function comparar(a, b) {
   const pa = a.replace(/^v/, "").split(/[.-]/).map(x => parseInt(x) || 0);
