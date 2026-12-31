@@ -92,7 +92,7 @@ def trocar_nomes_bytes(dados):
         dados = re.sub(rb"(?i)(?<=[A-Za-z0-9_])(?:betterbird|thunderbird)|(?:betterbird|thunderbird)(?=[A-Za-z0-9_])", b"OrionEmail", dados).replace(a.encode(), b.encode())  # identificador nao pode ter espaco (quebra NSIS)
     # qualquer outra caixa (BetterBird, BETTERBIRD parcial etc.)
     dados = re.sub(rb"betterbird", b"Orion Email", dados, flags=re.I)
-    dados = re.sub(rb"thunderbird", b"Orion Email", dados, flags=re.I)
+    dados = re.sub(rb"thunderbird", b"Orion Email", dados, flags=re.I); dados = dados.replace(b"mail/branding/orion-email", b"mail/branding/orion")  # a pasta do branding e "orion": LOCALE_RELATIVEDIR=mail/branding/betterbird/locales (locales/Makefile.in) nao pode virar orion-email (falha da exec. 17)
     return dados
 
 def trocar_nomes_arquivo(caminho):
@@ -184,7 +184,7 @@ for caminho in alvos:
         pass
 if sobrou:
     sys.exit("ERRO: ainda ha Betterbird em textos visiveis: " + ", ".join(sobrou[:20]))
-print("OK: nenhum Betterbird nos textos de locale/instalador/branding")
+print("OK: nenhum Betterbird nos textos de locale/instalador/branding"); _makefile_locales = os.path.join(destino, "locales", "Makefile.in"); (os.path.isfile(_makefile_locales) and b"LOCALE_RELATIVEDIR=mail/branding/orion/locales" in open(_makefile_locales, "rb").read()) or sys.exit("ERRO: locales/Makefile.in do branding nao aponta para mail/branding/orion/locales (LOCALE_RELATIVEDIR); a pasta do branding e orion, nao orion-email (falha da exec. 17 no alvo misc)."); _caminhos_ruins = [os.path.relpath(c, SRC) for c in glob.glob(os.path.join(destino, "**", "*"), recursive=True) if os.path.isfile(c) and not c.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")) and b"branding/orion-email" in open(c, "rb").read()]; (not _caminhos_ruins) or sys.exit("ERRO: caminho branding/orion-email inexistente em: " + ", ".join(_caminhos_ruins[:20])); print("OK: LOCALE_RELATIVEDIR aponta para mail/branding/orion/locales")
 
 # Nomes internos FIXOS da base (nao sao identidade visivel): a troca
 # generica de nomes acima quebra referencias que ficam fora da pasta
