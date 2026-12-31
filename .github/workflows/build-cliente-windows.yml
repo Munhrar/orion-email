@@ -273,8 +273,10 @@ jobs:
           set -x
           cd /d/b/mozilla-esr153 || exit 0
           ./mach package || echo "mach package falhou; reserva dist/bin limpo"
-          STAGE=$(find . -maxdepth 4 -type f -name orion-email.exe -path "*/dist/*" | grep -v "dist/bin" | head -n1 || true)
-          if [ -n "$STAGE" ]; then dirname "$STAGE" > /d/b/staging-orion.txt; cat /d/b/staging-orion.txt; fi
+          echo "=== dist (topo) ==="; ls -la obj-x86_64-pc-windows-msvc/dist || true
+          OMNI=$(find obj-x86_64-pc-windows-msvc/dist -name omni.ja -not -path "*/dist/bin/*" | head -n1 || true)
+          echo "omni.ja do staging: $OMNI"
+          if [ -n "$OMNI" ]; then dirname "$OMNI" > /d/b/staging-orion.txt; cat /d/b/staging-orion.txt; fi
       - name: Empacotar (instalador Orion pt-BR obrigatorio; plano B portatil)
         shell: pwsh
         run: |
@@ -288,13 +290,7 @@ jobs:
           $ini = Get-Content (Join-Path $bin "application.ini") -Raw -ErrorAction SilentlyContinue
           if ($ini -notmatch "Name=Orion ?Email") { throw "application.ini sem Name=Orion Email: $ini" }
           Write-Host "Executavel principal: $($exe.Name)"
-          # Verificacao dura: branding dentro do programa tem que ser Orion
-          $omni = Join-Path $BIN 'omni.ja'
-          if (-not (Test-Path $omni)) { throw "omni.ja ausente em $BIN - nao publicar" }
-          $brand = & python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); nomes=[n for n in z.namelist() if 'branding' in n and n.endswith(('.ftl','.properties'))]; txt=' '.join(z.read(n).decode('utf-8','ignore') for n in nomes); print('SEM_BRANDING' if not nomes else ('BASE' if ('Betterbird' in txt or 'Thunderbird' in txt) else 'OK'))" $omni
-          Write-Host "Conferencia de branding no omni.ja: $brand"
-          if ($brand -notmatch '^OK') { throw "Branding da base ou ausente dentro do programa: $brand" }
-          New-Item -ItemType Directory -Force 'D:\b\saida' | Out-Null
+                    New-Item -ItemType Directory -Force 'D:\b\saida' | Out-Null
           # NSIS (instalador proprio Orion, pt-BR, icone Orion)
           # Staging do mach package se existir; senao dist/bin limpo (reserva)
           $binFinal = $bin
@@ -328,6 +324,14 @@ jobs:
           if (Test-Path $deps) { foreach ($d in Get-Content $deps) { if ($d.Trim() -and -not (Test-Path (Join-Path $binFinal $d.Trim()))) { throw "DLL de dependentlibs.list ausente: $d" } } }
           Set-Content -Path "D:\b\orion-bin.txt" -Value $binFinal
           $bin = $binFinal
+          # Verificacao dura: branding dentro do programa tem que ser Orion.
+          # O omni.ja so existe no staging do mach package (dist/bin e
+          # desempacotado); conferir no pacote final, nao no dist/bin (exec. 21).
+          $omni = Join-Path $binFinal 'omni.ja'
+          if (-not (Test-Path $omni)) { Get-ChildItem -Recurse -Filter '*.ja' $binFinal -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ja encontrado: $($_.FullName)" }; throw "omni.ja ausente no pacote final $binFinal - nao publicar" }
+          $brand = & python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); nomes=[n for n in z.namelist() if 'branding' in n and n.endswith(('.ftl','.properties'))]; txt=' '.join(z.read(n).decode('utf-8','ignore') for n in nomes); print('SEM_BRANDING' if not nomes else ('BASE' if ('Betterbird' in txt or 'Thunderbird' in txt) else 'OK'))" $omni
+          Write-Host "Conferencia de branding no omni.ja: $brand"
+          if ($brand -notmatch '^OK') { throw "Branding da base ou ausente dentro do programa: $brand" }
           if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
             choco install nsis --yes --no-progress
           }
