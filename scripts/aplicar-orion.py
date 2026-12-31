@@ -186,4 +186,37 @@ if sobrou:
     sys.exit("ERRO: ainda ha Betterbird em textos visiveis: " + ", ".join(sobrou[:20]))
 print("OK: nenhum Betterbird nos textos de locale/instalador/branding")
 
+# Nomes internos FIXOS da base (nao sao identidade visivel): a troca
+# generica de nomes acima quebra referencias que ficam fora da pasta
+# branding/orion e nao sao renomeadas:
+# - moz.build chama ThunderbirdBranding(), funcao definida em
+#   comm/mail/branding/branding-common.mozbuild. Virar OrionEmailBranding
+#   derrubou a exec. 16 no mach build (NameError, linha 13 do moz.build).
+# - branding-common.mozbuild referencia pelo nome exato
+#   pref/thunderbird-branding.js e thunderbird.VisualElementsManifest.xml;
+#   renomear esses arquivos derrubaria em seguida (arquivo nao encontrado).
+# Restaurar so esses tres nomes internos; o conteudo continua Orion Email
+# e as travas/conferencias acima continuam iguais, sem afrouxar.
+_mozbuild = os.path.join(destino, "moz.build")
+if os.path.isfile(_mozbuild):
+    _t = open(_mozbuild, encoding="utf-8", errors="ignore").read()
+    _t = _t.replace("OrionEmailBranding", "ThunderbirdBranding")
+    open(_mozbuild, "w", encoding="utf-8").write(_t)
+for _renomeado, _fixo in (("pref/orion-email-branding.js", "pref/thunderbird-branding.js"),
+                          ("orion-email.VisualElementsManifest.xml",
+                           "thunderbird.VisualElementsManifest.xml")):
+    _de = os.path.join(destino, *_renomeado.split("/"))
+    _para = os.path.join(destino, *_fixo.split("/"))
+    if os.path.isfile(_de) and not os.path.exists(_para):
+        os.rename(_de, _para)
+# Conferencia dos nomes fixos: se a base mudar, falhar aqui com mensagem
+# clara em vez de NameError/arquivo ausente no meio do mach build.
+_faltando = [r for r in ("moz.build", "pref/thunderbird-branding.js",
+                         "thunderbird.VisualElementsManifest.xml")
+             if not os.path.isfile(os.path.join(destino, *r.split("/")))]
+if _faltando or "ThunderbirdBranding()" not in open(
+        _mozbuild, encoding="utf-8", errors="ignore").read():
+    sys.exit("ERRO: nomes internos fixos do branding ausentes: "
+             + ", ".join(_faltando))
+print("OK: nomes internos fixos da base preservados (moz.build/pref/manifest)")
 aplicar_identidade_binario(SRC)
