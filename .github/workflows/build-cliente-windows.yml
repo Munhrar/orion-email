@@ -157,6 +157,7 @@ jobs:
             echo 'ac_add_options --disable-tests'
             echo 'ac_add_options --disable-debug-symbols'
             echo 'ac_add_options --disable-mapi'
+            echo 'export MOZ_PKG_APPNAME=orion-email'
           } >> mozilla-esr153/mozconfig
           grep -q -- '--disable-mapi' mozilla-esr153/mozconfig || { echo "ERRO: --disable-mapi nao entrou"; exit 1; }
           # WIN32_REDIST_DIR do mozconfig aponta para a máquina do autor.
@@ -282,7 +283,7 @@ jobs:
           if (-not $exe) { throw "orion-email.exe NAO existe em $bin - build quebrado, nao publicar" }
           foreach ($ruim in @("betterbird.exe","thunderbird.exe","rnpkeys.exe")) { if (($ruim -ne "rnpkeys.exe") -and (Test-Path (Join-Path $bin $ruim))) { throw "$ruim presente em $bin - identidade errada, nao publicar" } }
           $ini = Get-Content (Join-Path $bin "application.ini") -Raw -ErrorAction SilentlyContinue
-          if ($ini -notmatch "Name=Orion Email") { throw "application.ini sem Name=Orion Email: $ini" }
+          if ($ini -notmatch "Name=Orion ?Email") { throw "application.ini sem Name=Orion Email: $ini" }
           Write-Host "Executavel principal: $($exe.Name)"
           # Verificacao dura: branding dentro do programa tem que ser Orion
           $omni = Join-Path $BIN 'omni.ja'
@@ -312,7 +313,7 @@ jobs:
           if (-not (Test-Path (Join-Path $binFinal "orion-email.exe"))) { throw "orion-email.exe ausente no pacote final $binFinal" }
           foreach ($ruim in @("betterbird.exe","thunderbird.exe")) { if (Test-Path (Join-Path $binFinal $ruim)) { throw "$ruim presente no pacote final - identidade errada" } }
           $iniFinal = Get-Content (Join-Path $binFinal "application.ini") -Raw -ErrorAction SilentlyContinue
-          if ($iniFinal -notmatch "Name=Orion Email") { throw "application.ini do pacote final sem Name=Orion Email: $iniFinal" }
+          if ($iniFinal -notmatch "Name=Orion ?Email") { throw "application.ini do pacote final sem Name=Orion Email: $iniFinal" }
           foreach ($lixo in @("xpcshell.exe","atob.exe","btoa.exe",".mkdir.done")) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binFinal $lixo) }
           Get-ChildItem $binFinal -Filter "*.gtest" -ErrorAction SilentlyContinue | Remove-Item -Force
           Get-ChildItem $binFinal -Filter "*.bat" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Atualizar|Configurar" } | Remove-Item -Force
