@@ -1,0 +1,14 @@
+# Fixture minima da base 153 (estado ANTES da identidade Orion).
+# Linhas fieis aos patches de branding auditados; nao e a arvore inteira.
+imply_option("MOZ_APP_NAME", "betterbird")
+set_config("MOZ_APP_DISPLAYNAME", "Betterbird")
+set_config("MOZ_APP_BASENAME", "Betterbird")
+set_config("MOZ_APP_VENDOR", 'Betterbird Project')
+set_config("MOZ_APP_PROFILE", "Thunderbird")
+set_config("MOZ_APPUPDATE_HOST", "aus.thunderbird.net")
+set_config("MOZ_APP_UA_NAME", 'Thunderbird')
+set_config("MOZ_APP_ID", "eu.betterbird")
+set_config("MOZ_THUNDERBIRD", True)
+option("--with-branding", default="comm/mail/branding/betterbird", reason="Betterbird branding")
+def thunderbird_official_branding():
+    return "betterbird"

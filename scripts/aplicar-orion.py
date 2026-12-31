@@ -155,6 +155,15 @@ for raiz, dirs, arquivos in os.walk(destino):
             novo_nome = re.sub(r"betterbird|thunderbird", "orion-email", nome, flags=re.I)
             os.rename(os.path.join(raiz, nome), os.path.join(raiz, novo_nome))
 
+# configure.sh da base traz MOZ_APP_DISPLAYNAME=Betterbird sem aspas; a
+# troca generica gera =Orion Email, que em shell vira atribuicao + comando
+# "Email". Aspas obrigatorias (defeito achado pela guarda rapida 31/12).
+_conf_sh = os.path.join(destino, "configure.sh")
+if os.path.isfile(_conf_sh):
+    _c = open(_conf_sh, encoding="utf-8", errors="ignore").read()
+    _c = re.sub(r"(?m)^MOZ_APP_DISPLAYNAME=Orion Email$", 'MOZ_APP_DISPLAYNAME="Orion Email"', _c)
+    open(_conf_sh, "w", encoding="utf-8").write(_c)
+
 # Conferência: configure.sh do branding tem que dizer Orion Email
 conf = ""
 for nome in os.listdir(destino):

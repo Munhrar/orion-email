@@ -1,0 +1,2 @@
+MOZ_APP_DISPLAYNAME=Betterbird
+MOZ_APP_NAME=betterbird

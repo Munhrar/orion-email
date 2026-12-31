@@ -1,0 +1,6 @@
+MOZ_APP_VENDOR=Betterbird
+MOZ_APP_NAME=betterbird
+MOZ_APP_BASENAME=Betterbird
+MOZ_APP_DISPLAYNAME="Betterbird"
+MOZ_BRANDING_DIRECTORY=comm/mail/branding/betterbird
+MOZ_OFFICIAL_BRANDING_DIRECTORY=comm/mail/branding/betterbird

@@ -37,7 +37,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight-identidade:
+    uses: ./.github/workflows/preflight-identidade.yml
   build-windows:
+    needs: preflight-identidade
     runs-on: windows-2022
     timeout-minutes: 350
     defaults:

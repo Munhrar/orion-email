@@ -1,0 +1,31 @@
+name: Preflight de identidade Orion Email
+
+# Guarda rapida (minutos): roda aplicar-orion.py sobre a fixture minima
+# da base 153 e confere a identidade, antes de qualquer compilacao longa.
+# Em push comum roda SO ele; nunca dispara o build completo.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/aplicar-orion.py'
+      - 'scripts/preflight-identidade.py'
+      - 'tests/fixture-base153/**'
+      - 'installer/**'
+      - '.github/workflows/preflight-identidade.yml'
+      - '.github/workflows/build-cliente-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  preflight-identidade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preflight positivo (fixture integra)
+        run: python3 scripts/preflight-identidade.py
+      - name: Preflight negativo (fixture quebrada tem que falhar)
+        run: python3 scripts/preflight-identidade.py --teste-negativo

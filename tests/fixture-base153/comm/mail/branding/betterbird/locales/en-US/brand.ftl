@@ -1,0 +1,1 @@
+-brand-short-name = Betterbird
