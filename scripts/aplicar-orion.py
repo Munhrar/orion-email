@@ -37,11 +37,13 @@ def aplicar_identidade_binario(raiz="."):
     # build/moz.configure e PASTA na base 153 (exec. 19: PermissionError ao
     # abrir como arquivo). Quem fixa MOZ_PKG_APPNAME=betterbird sao os
     # Makefile.in do instalador; o nome do .exe vem do GeckoProgram em
-    # comm/mail/app/moz.build; o manifesto do pacote cita betterbird.exe.
+    # comm/mail/app/moz.build (o patch 05 fixa os literais GeckoProgram betterbird/betterbird-bin, nao CONFIG; exec. 20); o manifesto cita betterbird.exe.
     troca("comm/mail/installer/Makefile.in",[(r"(?m)^(MOZ_PKG_APPNAME\s*=\s*).*$",lambda m:m.group(1)+"orion-email"),(r"(?m)^(MOZ_PKG_DIR\s*=\s*).*$",lambda m:m.group(1)+"orion-email")])
     troca("comm/mail/installer/windows/Makefile.in",[(r"(?m)^(MOZ_PKG_APPNAME\s*=\s*).*$",lambda m:m.group(1)+"orion-email"),(r"(?m)^(MOZ_PKG_DIR\s*=\s*).*$",lambda m:m.group(1)+"orion-email")])
     troca("comm/mail/installer/package-manifest.in",[(r"betterbird\.exe","orion-email.exe"),(r"betterbird-bin","orion-email-bin"),(r"(@BINPATH@/)(?:betterbird|thunderbird)(\s|,|$)",r"\g<1>orion-email\g<2>")])
-    troca("comm/mail/app/moz.build",[(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\s*\+\s*"-bin"\)','GeckoProgram("orion-email-bin")'),(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\)','GeckoProgram("orion-email")')])
+    troca("comm/mail/app/moz.build",[(r'GeckoProgram\("betterbird-bin"\)','GeckoProgram("orion-email-bin")'),(r'GeckoProgram\("betterbird"\)','GeckoProgram("orion-email")'),(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\s*\+\s*"-bin"\)','GeckoProgram("orion-email-bin")'),(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\)','GeckoProgram("orion-email")')])
+    troca("comm/mail/app/no-pie/moz.build",[(r'Program\("betterbird"\)','Program("orion-email")')])     
+    troca("comm/mail/installer/windows/moz.build",[(r'(MOZ_TOAST_APP_NAME.*?)"Betterbird"',lambda m:m.group(1)+'"OrionEmail"')])     
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
         dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
         for f in files:
@@ -58,7 +60,7 @@ def aplicar_identidade_binario(raiz="."):
     # codigo da base testa esse define); nao e nome visivel nem identidade
     # do produto, por isso so esse token exato sai da trava abaixo.
     # Qualquer outro Betterbird/Thunderbird continua derrubando.
-    alvos=["comm/mail/moz.configure","comm/mail/confvars.sh","comm/mail/branding/orion/configure.sh","comm/mail/branding/orion/locales/en-US/brand.ftl","comm/mail/branding/orion/locales/en-US/brand.properties"]
+    alvos=["comm/mail/app/no-pie/moz.build","comm/mail/installer/windows/moz.build","comm/mail/moz.configure","comm/mail/confvars.sh","comm/mail/branding/orion/configure.sh","comm/mail/branding/orion/locales/en-US/brand.ftl","comm/mail/branding/orion/locales/en-US/brand.properties"]
     achou=0
     for rel in alvos:
         fp=os.path.join(raiz,rel)
@@ -72,7 +74,7 @@ def aplicar_identidade_binario(raiz="."):
         if not _re.search(r"(?m)^MOZ_PKG_APPNAME\s*=\s*orion-email\s*$",_t): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME nao virou orion-email em "+_mk)
         if _re.search(r"(?im)^MOZ_PKG_(APPNAME|DIR)\s*=.*(betterbird|thunderbird)",_t): raise SystemExit("ERRO FATAL: MOZ_PKG ainda aponta para a base em "+_mk)
     _app=open(os.path.join(raiz,"comm/mail/app/moz.build"),encoding="utf-8",errors="ignore").read()
-    if 'GeckoProgram("orion-email")' not in _app: raise SystemExit("ERRO FATAL: GeckoProgram orion-email ausente em comm/mail/app/moz.build")
+    if 'GeckoProgram("orion-email")' not in _app or 'GeckoProgram("orion-email-bin")' not in _app or "betterbird" in _app.lower(): raise SystemExit("ERRO FATAL: GeckoProgram orion-email ausente em comm/mail/app/moz.build")
     _mc=open(os.path.join(raiz,"comm/mail/moz.configure"),encoding="utf-8",errors="ignore").read()
     if not _re.search(r'imply_option\("MOZ_APP_NAME",\s*"orion-email"\)',_mc): raise SystemExit("ERRO FATAL: MOZ_APP_NAME nao virou orion-email em comm/mail/moz.configure")
     print("OK identidade: orion-email/Orion Email branding/orion")
