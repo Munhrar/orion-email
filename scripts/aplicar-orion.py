@@ -34,8 +34,14 @@ def aplicar_identidade_binario(raiz="."):
     # build/moz.configure (patch 05-branding-moz da base), nao
     # MOZ_APP_NAME. Sem trocar aqui, o binario sai betterbird.exe mesmo
     # com MOZ_APP_NAME=orion-email. Trocar e conferir positivamente.
-    troca("build/moz.configure",[(r'(MOZ_PKG_APPNAME.*?["\'])(?:betterbird|thunderbird)(["\'])',r'\g<1>orion-email\g<2>')])
-    troca("comm/mail/branding/orion/configure.sh",[(r"(?m)^(MOZ_PKG_APPNAME=).*$",lambda m:m.group(1)+"orion-email")])
+    # build/moz.configure e PASTA na base 153 (exec. 19: PermissionError ao
+    # abrir como arquivo). Quem fixa MOZ_PKG_APPNAME=betterbird sao os
+    # Makefile.in do instalador; o nome do .exe vem do GeckoProgram em
+    # comm/mail/app/moz.build; o manifesto do pacote cita betterbird.exe.
+    troca("comm/mail/installer/Makefile.in",[(r"(?m)^(MOZ_PKG_APPNAME\s*=\s*).*$",lambda m:m.group(1)+"orion-email"),(r"(?m)^(MOZ_PKG_DIR\s*=\s*).*$",lambda m:m.group(1)+"orion-email")])
+    troca("comm/mail/installer/windows/Makefile.in",[(r"(?m)^(MOZ_PKG_APPNAME\s*=\s*).*$",lambda m:m.group(1)+"orion-email"),(r"(?m)^(MOZ_PKG_DIR\s*=\s*).*$",lambda m:m.group(1)+"orion-email")])
+    troca("comm/mail/installer/package-manifest.in",[(r"betterbird\.exe","orion-email.exe"),(r"betterbird-bin","orion-email-bin"),(r"(@BINPATH@/)(?:betterbird|thunderbird)(\s|,|$)",r"\g<1>orion-email\g<2>")])
+    troca("comm/mail/app/moz.build",[(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\s*\+\s*"-bin"\)','GeckoProgram("orion-email-bin")'),(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\)','GeckoProgram("orion-email")')])
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
         dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
         for f in files:
@@ -61,11 +67,14 @@ def aplicar_identidade_binario(raiz="."):
         linhas=[l.replace("MOZ_THUNDERBIRD","") for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
         if _re.search("betterbird|thunderbird",chr(10).join(linhas),_re.I): raise SystemExit("ERRO FATAL: sobrou Betterbird/Thunderbird em "+rel)
     if achou==0: raise SystemExit("ERRO FATAL: conferencia branding nao achou arquivos")
-    _bm=open(os.path.join(raiz,"build/moz.configure"),encoding="utf-8",errors="ignore").read()
-    if not _re.search(r'MOZ_PKG_APPNAME.*?["\']orion-email["\']',_bm): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME nao virou orion-email em build/moz.configure")
-    if _re.search(r'MOZ_PKG_APPNAME.*?["\'](?:betterbird|thunderbird)["\']',_bm): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME ainda aponta para a base em build/moz.configure")
-    _cv=open(os.path.join(raiz,"comm/mail/confvars.sh"),encoding="utf-8",errors="ignore").read()
-    if not _re.search(r"(?m)^MOZ_APP_NAME=orion-email\s*$",_cv): raise SystemExit("ERRO FATAL: MOZ_APP_NAME nao virou orion-email em confvars.sh")
+    for _mk in ("comm/mail/installer/Makefile.in","comm/mail/installer/windows/Makefile.in"):
+        _t=open(os.path.join(raiz,_mk),encoding="utf-8",errors="ignore").read()
+        if not _re.search(r"(?m)^MOZ_PKG_APPNAME\s*=\s*orion-email\s*$",_t): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME nao virou orion-email em "+_mk)
+        if _re.search(r"(?im)^MOZ_PKG_(APPNAME|DIR)\s*=.*(betterbird|thunderbird)",_t): raise SystemExit("ERRO FATAL: MOZ_PKG ainda aponta para a base em "+_mk)
+    _app=open(os.path.join(raiz,"comm/mail/app/moz.build"),encoding="utf-8",errors="ignore").read()
+    if 'GeckoProgram("orion-email")' not in _app: raise SystemExit("ERRO FATAL: GeckoProgram orion-email ausente em comm/mail/app/moz.build")
+    _mc=open(os.path.join(raiz,"comm/mail/moz.configure"),encoding="utf-8",errors="ignore").read()
+    if not _re.search(r'imply_option\("MOZ_APP_NAME",\s*"orion-email"\)',_mc): raise SystemExit("ERRO FATAL: MOZ_APP_NAME nao virou orion-email em comm/mail/moz.configure")
     print("OK identidade: orion-email/Orion Email branding/orion")
 """Aplica a identidade Orion sobre a árvore Betterbird/Thunderbird 153 já
 com os patches aplicados, ANTES do mach configure.
