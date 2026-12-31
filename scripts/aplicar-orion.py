@@ -12,7 +12,7 @@ def aplicar_identidade_binario(raiz="."):
         print("identidade:",rel)
     aspas="["+Q+A+"]"
     troca("comm/mail/moz.configure",[("(MOZ_APP_NAME.*?)"+aspas+"(?:betterbird|thunderbird)"+aspas,lambda m:m.group(1)+Q+"orion-email"+Q),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("(MOZ_APP_DISPLAYNAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+"Orion Email"+Q)])
-    troca("comm/mail/moz.configure",[("(MOZ_APP_BASENAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion Email'+Q),("(MOZ_APP_VENDOR.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion'+Q)])
+    troca("comm/mail/moz.configure",[("(MOZ_APP_BASENAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'OrionEmail'+Q),("(MOZ_APP_VENDOR.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+'Orion'+Q)])
     # MOZ_APP_PROFILE (pasta do perfil) e MOZ_APPUPDATE_HOST tambem sao
     # identidade: sem trocar, a trava abaixo derruba a execucao (n. 14),
     # o perfil nasceria como Thunderbird e o atualizador apontaria para
@@ -29,6 +29,13 @@ def aplicar_identidade_binario(raiz="."):
     # confvars: diretorio OFICIAL de branding tambem apontava p/ a base;
     # sem trocar, a trava derrubaria no arquivo seguinte.
     troca("comm/mail/confvars.sh",[(r"(?m)^(MOZ_OFFICIAL_BRANDING_DIRECTORY=).*$",lambda m:m.group(1)+"comm/mail/branding/orion")])
+    # Nome do programa empacotado (exec. 18): na base 153 quem define o
+    # nome do executavel e MOZ_PKG_APPNAME, implicado em
+    # build/moz.configure (patch 05-branding-moz da base), nao
+    # MOZ_APP_NAME. Sem trocar aqui, o binario sai betterbird.exe mesmo
+    # com MOZ_APP_NAME=orion-email. Trocar e conferir positivamente.
+    troca("build/moz.configure",[(r'(MOZ_PKG_APPNAME.*?["\'])(?:betterbird|thunderbird)(["\'])',r'\g<1>orion-email\g<2>')])
+    troca("comm/mail/branding/orion/configure.sh",[(r"(?m)^(MOZ_PKG_APPNAME=).*$",lambda m:m.group(1)+"orion-email")])
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
         dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
         for f in files:
@@ -54,6 +61,11 @@ def aplicar_identidade_binario(raiz="."):
         linhas=[l.replace("MOZ_THUNDERBIRD","") for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
         if _re.search("betterbird|thunderbird",chr(10).join(linhas),_re.I): raise SystemExit("ERRO FATAL: sobrou Betterbird/Thunderbird em "+rel)
     if achou==0: raise SystemExit("ERRO FATAL: conferencia branding nao achou arquivos")
+    _bm=open(os.path.join(raiz,"build/moz.configure"),encoding="utf-8",errors="ignore").read()
+    if not _re.search(r'MOZ_PKG_APPNAME.*?["\']orion-email["\']',_bm): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME nao virou orion-email em build/moz.configure")
+    if _re.search(r'MOZ_PKG_APPNAME.*?["\'](?:betterbird|thunderbird)["\']',_bm): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME ainda aponta para a base em build/moz.configure")
+    _cv=open(os.path.join(raiz,"comm/mail/confvars.sh"),encoding="utf-8",errors="ignore").read()
+    if not _re.search(r"(?m)^MOZ_APP_NAME=orion-email\s*$",_cv): raise SystemExit("ERRO FATAL: MOZ_APP_NAME nao virou orion-email em confvars.sh")
     print("OK identidade: orion-email/Orion Email branding/orion")
 """Aplica a identidade Orion sobre a árvore Betterbird/Thunderbird 153 já
 com os patches aplicados, ANTES do mach configure.
