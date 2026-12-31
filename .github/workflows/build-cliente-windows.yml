@@ -182,6 +182,12 @@ jobs:
           cat mozilla-esr153/mozconfig
           cd mozilla-esr153
           ./mach configure 2>&1 | tee ../build-orion.log
+          # Trava cedo (exec. 18): nome do programa tem que ser orion-email
+          # no config gerado; senao falha em minutos, nao apos 3h de build.
+          grep -R -h "MOZ_PKG_APPNAME" obj-x86_64-pc-windows-msvc/config/autoconf.mk obj-x86_64-pc-windows-msvc/config.status 2>/dev/null | head -5 || true
+          grep -R -h "^MOZ_APP_NAME" obj-x86_64-pc-windows-msvc/config/autoconf.mk 2>/dev/null | head -2 || true
+          if grep -R -q "MOZ_PKG_APPNAME.*betterbird" obj-x86_64-pc-windows-msvc/config/autoconf.mk obj-x86_64-pc-windows-msvc/config.status 2>/dev/null; then echo "ERRO: MOZ_PKG_APPNAME ainda betterbird no config gerado"; exit 1; fi
+          grep -R -q "MOZ_PKG_APPNAME.*orion-email" obj-x86_64-pc-windows-msvc/config/autoconf.mk obj-x86_64-pc-windows-msvc/config.status 2>/dev/null || { echo "ERRO: MOZ_PKG_APPNAME=orion-email nao confirmado no config gerado"; exit 1; }
           ./mach build 2>&1 | tee -a ../build-orion.log
           df -h /c /d || true
 
@@ -256,11 +262,14 @@ jobs:
       - name: Empacotar com mach package (staging)
         shell: bash
         continue-on-error: true
+        env:
+          MOZILLABUILD: C:\mozilla-build
         run: |
+          export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -x
           cd /d/b/mozilla-esr153 || exit 0
           ./mach package || echo "mach package falhou; reserva dist/bin limpo"
-          STAGE=$(find . -maxdepth 4 -type f -name orion-email.exe -path "*/dist/*" | grep -v "dist/bin" | head -n1)
+          STAGE=$(find . -maxdepth 4 -type f -name orion-email.exe -path "*/dist/*" | grep -v "dist/bin" | head -n1 || true)
           if [ -n "$STAGE" ]; then dirname "$STAGE" > /d/b/staging-orion.txt; cat /d/b/staging-orion.txt; fi
       - name: Empacotar (instalador Orion pt-BR obrigatorio; plano B portatil)
         shell: pwsh
@@ -277,11 +286,10 @@ jobs:
           Write-Host "Executavel principal: $($exe.Name)"
           # Verificacao dura: branding dentro do programa tem que ser Orion
           $omni = Join-Path $BIN 'omni.ja'
-          if (Test-Path $omni) {
-            $brand = & python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); nomes=[n for n in z.namelist() if 'branding' in n and n.endswith(('.ftl','.properties'))]; txt=' '.join(z.read(n).decode('utf-8','ignore') for n in nomes); print('Betterbird' if 'Betterbird' in txt else 'OK')" $omni
-            Write-Host "Conferencia de branding no omni.ja: $brand"
-            if ($brand -match 'Betterbird') { throw 'Branding da base dentro do programa; abortando' }
-          }
+          if (-not (Test-Path $omni)) { throw "omni.ja ausente em $BIN - nao publicar" }
+          $brand = & python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); nomes=[n for n in z.namelist() if 'branding' in n and n.endswith(('.ftl','.properties'))]; txt=' '.join(z.read(n).decode('utf-8','ignore') for n in nomes); print('SEM_BRANDING' if not nomes else ('BASE' if ('Betterbird' in txt or 'Thunderbird' in txt) else 'OK'))" $omni
+          Write-Host "Conferencia de branding no omni.ja: $brand"
+          if ($brand -notmatch '^OK') { throw "Branding da base ou ausente dentro do programa: $brand" }
           New-Item -ItemType Directory -Force 'D:\b\saida' | Out-Null
           # NSIS (instalador proprio Orion, pt-BR, icone Orion)
           # Staging do mach package se existir; senao dist/bin limpo (reserva)
@@ -289,13 +297,22 @@ jobs:
           if (Test-Path "D:\b\staging-orion.txt") {
             $stage = (Get-Content "D:\b\staging-orion.txt" -Raw).Trim() -replace "/", "\"
             if (Test-Path (Join-Path $stage "orion-email.exe")) {
-              Copy-Item -Recurse -Force (Join-Path $bin "distribution") $stage
-              Copy-Item -Recurse -Force (Join-Path $bin "orion-interno") $stage
-              Copy-Item -Recurse -Force (Join-Path $bin "defaults") $stage -ErrorAction SilentlyContinue
+              foreach ($pasta in @("distribution","orion-interno","defaults")) {
+                $origem = Join-Path $bin $pasta
+                if (Test-Path $origem) {
+                  $destino = Join-Path $stage $pasta
+                  New-Item -ItemType Directory -Force $destino | Out-Null
+                  Copy-Item -Recurse -Force (Join-Path $origem "*") $destino
+                }
+              }
               Copy-Item -Force (Join-Path $bin "orion-version.txt") $stage
               $binFinal = $stage; Write-Host "Usando staging mach package: $stage"
             }
           }
+          if (-not (Test-Path (Join-Path $binFinal "orion-email.exe"))) { throw "orion-email.exe ausente no pacote final $binFinal" }
+          foreach ($ruim in @("betterbird.exe","thunderbird.exe")) { if (Test-Path (Join-Path $binFinal $ruim)) { throw "$ruim presente no pacote final - identidade errada" } }
+          $iniFinal = Get-Content (Join-Path $binFinal "application.ini") -Raw -ErrorAction SilentlyContinue
+          if ($iniFinal -notmatch "Name=Orion Email") { throw "application.ini do pacote final sem Name=Orion Email: $iniFinal" }
           foreach ($lixo in @("xpcshell.exe","atob.exe","btoa.exe",".mkdir.done")) { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binFinal $lixo) }
           Get-ChildItem $binFinal -Filter "*.gtest" -ErrorAction SilentlyContinue | Remove-Item -Force
           Get-ChildItem $binFinal -Filter "*.bat" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Atualizar|Configurar" } | Remove-Item -Force
