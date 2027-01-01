@@ -1,8 +1,12 @@
 # Identidade Orion Email (aplicada sobre a base Betterbird/Thunderbird ESR 153)
+# Documento de referencia: nenhum codigo le este arquivo. A identidade
+# aplicada no build vem de scripts/aplicar-orion.py + assets/icones/;
+# se divergir, vale o script. Atualizado na 0.3.2 (antes dizia 0.1.0
+# e apontava assets/icone-orion.png, que nao e o arquivo do build).
 nome: Orion Email
 nome-curto: Orion
-versao-inicial: 0.1.0
-icone: assets/icone-orion.png  # emblema Orion (o mesmo do Orion Video Converter)
+icone: assets/icones/orion.ico  # emblema Orion oficial (instalador/atalhos)
+icones-png: assets/icones/orion-16.png .. orion-512.png
 avatar-ia: assets/freya-avatar.webp
 cores:
   primaria: "#3b0a6e"      # roxo profundo do emblema Orion

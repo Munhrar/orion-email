@@ -25,18 +25,29 @@ name: Build cliente Orion Email (base Betterbird 153)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: build-cliente-orion
+  # A9: cancel-in-progress false protege a run rodando; o grupo guarda
+  # so UMA esperando (terceira disparada cancela a da fila). Disparar
+  # uma vez, sem enfileirar atras de run velha.
+  group: build-cliente-orion-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build-linux:
     runs-on: ubuntu-22.04
+    # A1: soma dos tetos das etapas = 335 < 350 do job
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
 
       - name: Liberar disco da máquina
+        timeout-minutes: 10
         run: |
           echo "=== Disco antes ==="
           df -h /
@@ -55,6 +66,7 @@ jobs:
           df -h /
 
       - name: Criar memória virtual (swap)
+        timeout-minutes: 5
         run: |
           swapon --show || true
           sudo fallocate -l 8G /swapfile-orion
@@ -64,21 +76,25 @@ jobs:
           free -h
 
       - name: Dependências de compilação
+        timeout-minutes: 20
         run: |
           sudo apt-get update
           sudo apt-get install -y git python3 python3-dev python3-pip curl mercurial libdbusmenu-gtk3-dev
-          curl https://sh.rustup.rs -sSf | sh -s -- -y
+          curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh -s -- -y
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Baixar patches do Betterbird
+        timeout-minutes: 3
         run: |
           mkdir -p build && cd build
           git clone --depth 1 https://github.com/Betterbird/thunderbird-patches.git
+          echo "SHA dos patches Betterbird 153 usados: $(git -C thunderbird-patches rev-parse HEAD)"
           cp thunderbird-patches/build/build.sh .
           echo "=== Versão do Rust indicada para a base 153 ==="
           grep -i rust thunderbird-patches/153/153.sh || true
 
       - name: Baixar fontes e aplicar patches (sem compilar)
+        timeout-minutes: 70
         run: |
           cd build
           yes Y | ./build.sh 153 apply
@@ -89,6 +105,7 @@ jobs:
       # mozconfig; sem esta etapa faltariam clang/nasm/node e afins.
       # É o mesmo comando que o build.sh roda no caminho completo.
       - name: Preparar ferramentas de compilação (mach bootstrap)
+        timeout-minutes: 40
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -98,12 +115,17 @@ jobs:
           # Rust na versão que o Betterbird indica para a base 153 (153.sh)
           . ../thunderbird-patches/153/153.sh
           echo "Rust indicado para a base 153: $RUST_VER"
-          "$HOME/.cargo/bin/rustup" override set "$RUST_VER" || true
+          if [ -z "${RUST_VER:-}" ]; then echo "ERRO: RUST_VER vazio no 153.sh da base"; exit 1; fi
+          "$HOME/.cargo/bin/rustup" toolchain install "$RUST_VER"
+          "$HOME/.cargo/bin/rustup" override set "$RUST_VER"
+          "$HOME/.cargo/bin/rustc" --version
+          "$HOME/.cargo/bin/rustc" --version | grep -q "$RUST_VER" || { echo "ERRO: rustc nao e a versao $RUST_VER da base"; exit 1; }
           echo "=== Disco após bootstrap ==="
           df -h /
           free -h
 
       - name: Compilar base 153
+        timeout-minutes: 180
         run: |
           set -o pipefail
           cd build
@@ -136,15 +158,20 @@ jobs:
           df -h /
 
       - name: Guardar pacote gerado
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
           name: orion-email-linux
           # Pacote Linux (.tar.xz) gerado pelo mach package
           path: build/mozilla-esr153/obj-x86_64-pc-linux-gnu/dist/*.tar.xz
-          if-no-files-found: warn
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
 
       - name: Guardar log da compilação
         if: always()
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: log-compilacao-orion
@@ -152,3 +179,5 @@ jobs:
             build-orion.log
             bootstrap-orion.log
           if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true

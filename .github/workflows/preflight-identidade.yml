@@ -3,6 +3,10 @@ name: Preflight de identidade Orion Email
 # Guarda rapida (minutos): roda aplicar-orion.py sobre a fixture minima
 # da base 153 e confere a identidade, antes de qualquer compilacao longa.
 # Em push comum roda SO ele; nunca dispara o build completo.
+# A6 (01/01/2027): tambem valida cedo, falha fechada, os insumos das
+# extensoes/host e o langpack pt-BR (API responde, formato, versao 153),
+# para a build longa nao morrer no fim por insumo/rede. NSIS/ATL so dao
+# para conferir no runner Windows: ficam na validacao cedo do job Windows.
 
 on:
   workflow_call:
@@ -11,10 +15,14 @@ on:
     paths:
       - 'scripts/aplicar-orion.py'
       - 'scripts/preflight-identidade.py'
+      - 'scripts/interno/**'
+      - 'scripts/orion-nuvem-host.ps1'
+      - 'scripts/orion-nuvem-host.bat'
+      - 'src-orion/**'
+      - 'assets/**'
       - 'tests/fixture-base153/**'
       - 'installer/**'
-      - '.github/workflows/preflight-identidade.yml'
-      - '.github/workflows/build-cliente-windows.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
@@ -22,10 +30,86 @@ permissions:
 jobs:
   preflight-identidade:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # A1: soma dos tetos das etapas = 13 < 15 do job
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+      - name: Validacao cedo de insumos e langpack (A6, falha fechada)
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.request, zipfile
+          obrigatorios = [
+              "src-orion/freya-ia/extensao/manifest.json",
+              "src-orion/freya-ia/extensao/background.js",
+              "src-orion/freya-ia/extensao/popup.html",
+              "src-orion/freya-ia/extensao/popup.js",
+              "src-orion/freya-ia/extensao/freya-avatar.png",
+              "src-orion/nuvem/extensao/manifest.json",
+              "src-orion/nuvem/extensao/background.js",
+              "src-orion/nuvem/extensao/gerenciar.html",
+              "src-orion/nuvem/extensao/gerenciar.js",
+              "src-orion/nuvem/extensao/orion-64.png",
+              "scripts/interno/atualizar-orion-email.ps1",
+              "scripts/interno/configurar-orion-nuvem.ps1",
+              "scripts/orion-nuvem-host.ps1",
+              "scripts/orion-nuvem-host.bat",
+              "assets/icones/orion.ico",
+              "installer/orion-email.nsi",
+          ]
+          faltando = [p for p in obrigatorios
+                      if not os.path.isfile(p) or os.path.getsize(p) == 0]
+          if faltando:
+              sys.exit("ERRO insumos ausentes/vazios: " + ", ".join(faltando))
+          for man in ("src-orion/freya-ia/extensao/manifest.json",
+                      "src-orion/nuvem/extensao/manifest.json"):
+              with open(man, encoding="utf-8") as f:
+                  if not json.load(f).get("name"):
+                      sys.exit("ERRO manifesto sem name: " + man)
+              print("manifesto OK:", man)
+          api = "https://addons.thunderbird.net/api/v4/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
+          ultimo = None
+          for tentativa in range(1, 4):
+              try:
+                  req = urllib.request.Request(api, headers={"User-Agent": "OrionEmail-Preflight"})
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      dados = json.load(resp)
+                  versoes = [v for v in dados.get("results", [])
+                             if str(v.get("version", "")).startswith("153.")]
+                  if not versoes:
+                      sys.exit("ERRO: API do langpack sem versao 153")
+                  def chave(v):
+                      return [(0, int(x), "") if x.isdigit() else (1, 0, x)
+                              for x in str(v.get("version", "0")).replace("-", ".").split(".")]
+                  versoes.sort(key=chave, reverse=True)
+                  arquivo = versoes[0]["files"][0]
+                  url = arquivo["url"] if isinstance(arquivo, dict) else arquivo
+                  req = urllib.request.Request(url, headers={"User-Agent": "OrionEmail-Preflight"})
+                  with urllib.request.urlopen(req, timeout=60) as resp:
+                      conteudo = resp.read()
+                  import io
+                  z = zipfile.ZipFile(io.BytesIO(conteudo))
+                  m = json.loads(z.read("manifest.json"))
+                  gid = m.get("browser_specific_settings", {}).get("gecko", {}).get("id", "")
+                  if "pt-BR" not in gid or not str(m.get("version", "")).startswith("153"):
+                      sys.exit(f"ERRO langpack inesperado: id={gid} versao={m.get('version')}")
+                  print("langpack OK:", versoes[0]["version"], gid, len(conteudo), "bytes")
+                  break
+              except SystemExit:
+                  raise
+              except Exception as e:
+                  ultimo = e
+                  print(f"tentativa {tentativa} do langpack falhou: {e}")
+          else:
+              sys.exit(f"ERRO: langpack nao validou em 3 tentativas: {ultimo}")
+          PYEOF
       - name: Preflight positivo (fixture integra)
+        timeout-minutes: 3
         run: python3 scripts/preflight-identidade.py
       - name: Preflight negativo (fixture quebrada tem que falhar)
+        timeout-minutes: 3
         run: python3 scripts/preflight-identidade.py --teste-negativo

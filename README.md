@@ -39,17 +39,25 @@ com layout contemporâneo, IA integrada (Freya) e **sem limite de contas**.
 Interface pt-BR (pacote de idioma oficial embutido), identidade Orion completa
 (branding próprio aplicado no build), instalador .exe, Freya IA embutida com
 avatar, barra de menus (Ferramentas) sempre visível e auto-atualização pelo
-GitHub Releases: a Freya avisa da versão nova e o "Atualizar Orion Email.bat"
-na pasta do programa baixa, remove a versão antiga (perfil preservado) e
-instala a nova — nunca ficam duas versões instaladas.
+GitHub Releases: a Freya avisa da versão nova e o botão "Atualizar o
+Orion Email" dentro do programa (painel da Freya) baixa, remove a versão
+antiga (perfil preservado) e instala a nova — nunca ficam duas versões
+instaladas.
 
 **Orion Nuvem (anexos grandes, Filelink):** Google Drive, OneDrive, Dropbox,
-MEGA, pCloud e Proton Drive. Modo pasta sincronizada sem senha (rode uma vez
-o "Configurar Orion Nuvem.bat" da pasta do programa; ele detecta as pastas,
-cria "Orion Email - Anexos" e registra o ajudante local) ou modo OAuth com o
-seu próprio Client ID para Drive/OneDrive/Dropbox, com link automático por
-arquivo. Detalhes e limites honestos em `docs/nuvem.md`. Anexo acima de
-100 MB sugere subir para a nuvem.
+MEGA, pCloud e Proton Drive. Modo pasta sincronizada sem senha (clique em
+"Configurar a nuvem de anexos" no painel da Freya; ele detecta as pastas
+sozinho, sem digitar caminho, e registra o ajudante local) — é o caminho do
+anexo grande, com o link da pasta compartilhada colado na configuração
+(obrigatório: sem ele o anexo é bloqueado com aviso, nunca vai link morto).
+Modo OAuth com o seu próprio Client ID para Drive/OneDrive/Dropbox gera link
+automático por arquivo, mas só para arquivo pequeno (Drive/OneDrive até
+4 MB, Dropbox até 150 MB — limite da API de cada serviço; acima disso o
+Orion avisa antes e manda usar a pasta sincronizada). O endereço de retorno
+OAuth aparece copiável na tela do Orion Nuvem. Na versão portátil (zip), os
+botões internos e a nuvem por pasta exigem a versão instalada (instalador),
+que registra o ajudante local. Detalhes e limites honestos em
+`docs/nuvem.md`. Anexo acima de 100 MB sugere subir para a nuvem.
 
 **Padrões seguros:** atualizador da base desligado (atualização só pelo
 GitHub, nunca vira Betterbird), sem telemetria nem estudos, imagens remotas
@@ -80,3 +88,21 @@ GitHub removendo a antiga. Mantido `--disable-mapi` (correção do build 5).
 
 ## Versao 0.3.1 (build Windows)
 Correcoes da auditoria: executavel orion-email.exe de verdade (atalhos nao chamam mais ferramenta de console), identidade Orion e pt-BR na tela de boas-vindas, teste de fumaca com screenshot antes de publicar, e os botoes "Atualizar o Orion Email" e "Configurar a nuvem de anexos" dentro do programa (painel da Freya), sem arquivos .bat soltos na pasta de instalacao.
+
+## Versao 0.3.2 (build Windows)
+Correcao dos botoes internos achados na auditoria de 01/01/2027: "Atualizar
+o Orion Email" funciona instalado em pasta com espaco (Program Files), nao
+reinstala a mesma versao, confere o hash do instalador quando publicado, nao
+fecha o programa a forca e reabre o programa se a instalacao falhar ou o UAC
+for negado; "Configurar a nuvem de anexos" responde, detecta tambem Google
+Drive para desktop (unidade G:) e Dropbox fora do perfil, e a extensao Orion
+Nuvem usa a pasta detectada sozinha (escolha por clique se houver mais de
+uma, sem digitar caminho). Segunda varredura incorporada: botoes do painel
+ligados de verdade na tela, painel e tela da nuvem carregam o que ja estava
+salvo (Salvar nao apaga configuracao), lembrete semanal de backup dispara
+no uso normal, anexo sem link compartilhado e bloqueado com aviso (sem link
+morto no email), arquivo parcial nunca sincroniza como pronto, e o modo
+OAuth avisa o limite de tamanho antes de tentar (Drive/OneDrive 4 MB,
+Dropbox 150 MB; anexo grande vai pela pasta sincronizada). Teste de fumaca mais rigoroso:
+Freya, Orion Nuvem e langpack pt-BR ausentes no perfil derrubam o build, e
+sem screenshot da primeira tela a release nao publica.

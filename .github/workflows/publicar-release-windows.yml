@@ -6,12 +6,22 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publicar-release-windows
+  cancel-in-progress: false
+
 jobs:
   publicar:
     name: Publicar Orion Email Windows (portátil)
     runs-on: ubuntu-latest
+    # A1: soma dos tetos das etapas = 14 < 15 do job.
+    # NOTA: workflow legado da v0.1 (artifact fixo da run 52192484891,
+    # que expira pela retencao). A 0.3.2 publica pelo job
+    # publicar-release do build-cliente-windows.yml (draft + target).
+    timeout-minutes: 15
     steps:
       - name: Baixar artifact da compilação Windows nº 3
+        timeout-minutes: 5
         uses: actions/download-artifact@v4
         with:
           name: orion-email-windows
@@ -20,6 +30,7 @@ jobs:
           path: artifact
 
       - name: Localizar o zip portátil dentro do artifact
+        timeout-minutes: 2
         shell: bash
         run: |
           set -euo pipefail
@@ -34,6 +45,7 @@ jobs:
           ls -lh ./orion-email-windows-portatil.zip
 
       - name: Preparar notas da Release
+        timeout-minutes: 2
         shell: bash
         run: |
           cat > notas-release.md <<'EOF'
@@ -58,6 +70,7 @@ jobs:
           cat notas-release.md
 
       - name: Publicar Release v0.1-windows
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -71,5 +84,5 @@ jobs:
           else
             gh release create v0.1-windows ./orion-email-windows-portatil.zip --title "Orion Email Windows v0.1 (portátil)" --notes-file notas-release.md
           fi
-          echo "Release publicada: https://github.com/${{ github.repository }}/releases/tag/v0.1-windows"
-          echo "Download direto: https://github.com/${{ github.repository }}/releases/download/v0.1-windows/orion-email-windows-portatil.zip"
+          echo "Release publicada: https://github.com/$GH_REPO/releases/tag/v0.1-windows"
+          echo "Download direto: https://github.com/$GH_REPO/releases/download/v0.1-windows/orion-email-windows-portatil.zip"

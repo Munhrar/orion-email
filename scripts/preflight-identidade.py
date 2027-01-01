@@ -41,6 +41,29 @@ def falhar(msg):
     return 1
 
 
+def decodificar(dados):
+    """UTF-16 nao e ponto cego da guarda (B-P3): BOM ou padrao NUL
+    decodifica; o resto e utf-8 com ignore (binario de imagem)."""
+    if dados[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return dados.decode("utf-16", errors="ignore")
+    if b"\x00" in dados:
+        if re.search(rb"(?:[ -~]\x00){8,}", dados) and dados[1:2] == b"\x00":
+            return dados.decode("utf-16-le", errors="ignore")
+        if re.search(rb"(?:\x00[ -~]){8,}", dados) and dados[0:1] == b"\x00":
+            return dados.decode("utf-16-be", errors="ignore")
+    return dados.decode("utf-8", "ignore")
+
+
+def limpar_excecoes(conteudo):
+    for excecao in EXCECOES:
+        conteudo = conteudo.replace(excecao, "")
+    # URL funcional preservada de proposito (B-P2): suporte/complementos
+    # e servico parametrizado com %VERSION%/%LOCALE% etc.
+    conteudo = re.sub(r"https?://[^\s\"']*(?:support\.mozilla\.org|addons\.mozilla\.org)[^\s\"']*", "", conteudo)
+    conteudo = re.sub(r"https?://[^\s\"']*%(?:VERSION|LOCALE|OS|APP|CHANNEL)%[^\s\"']*", "", conteudo)
+    return conteudo
+
+
 def hash_arvore(raiz):
     h = hashlib.sha256()
     for base, dirs, arquivos in os.walk(raiz):
@@ -68,24 +91,32 @@ def conferir(src):
         if not os.path.isfile(caminho):
             erros.append(f"arquivo esperado ausente: {rel}")
             return ""
-        with open(caminho, encoding="utf-8", errors="ignore") as f:
-            return f.read()
+        with open(caminho, "rb") as f:
+            return decodificar(f.read())
 
-    # 1. Nenhum betterbird/thunderbird fora das excecoes internas.
+    # 1. Nenhum betterbird/thunderbird fora das excecoes internas
+    #    (conteudo UTF-16 incluido; nome de arquivo E de pasta).
     for base, dirs, arquivos in os.walk(src):
         rel_base = os.path.relpath(base, src)
         if rel_base.startswith(IGNORAR_ARVORE):
             dirs[:] = []
             continue
+        for nome in dirs:
+            if os.path.join(rel_base, nome) == IGNORAR_ARVORE:
+                continue  # branding da base fica como referencia fora do build
+            if re.search(r"betterbird|thunderbird", nome, re.I):
+                erros.append(f"nome de pasta da base: {os.path.join(rel_base, nome)}")
         for nome in arquivos:
             caminho = os.path.join(base, nome)
             rel = os.path.relpath(caminho, src)
             with open(caminho, "rb") as f:
-                conteudo = f.read().decode("utf-8", "ignore")
-            for excecao in EXCECOES:
-                conteudo = conteudo.replace(excecao, "")
+                conteudo = limpar_excecoes(decodificar(f.read()))
             if re.search(r"betterbird|thunderbird", conteudo, re.I):
                 erros.append(f"sobrou nome da base em {rel}")
+            if "Mozilla Orion Email" in conteudo:
+                erros.append(f"marca errada 'Mozilla Orion Email' em {rel}")
+            if re.search(r"support\.baseURL[^\n]*github\.com", conteudo):
+                erros.append(f"URL de suporte destruida (virou repo) em {rel}")
             if re.search(r"betterbird|thunderbird", nome, re.I) and nome not in (
                 "thunderbird-branding.js",
                 "thunderbird.VisualElementsManifest.xml",
@@ -138,13 +169,41 @@ def conferir(src):
                 erros.append(f"nome de arquivo com espaco: {nome}")
             caminho = os.path.join(base, nome)
             with open(caminho, "rb") as f:
-                for linha in f.read().decode("utf-8", "ignore").splitlines():
+                for linha in decodificar(f.read()).splitlines():
                     if nome.endswith(".sh") and re.search(r"^[A-Za-z_][A-Za-z0-9_]*=Orion Email(\s|$)", linha):
                         erros.append(f"atribuicao shell sem aspas: {linha.strip()}")
-                    if re.search(r"(?<=[A-Za-z0-9_])Orion Email|Orion Email(?=[A-Za-z0-9_])", linha):
+                    # Inclui ID pontuado (eu.orion-email.Orion Email).
+                    if re.search(r"(?<=[A-Za-z0-9_.])Orion Email|Orion Email(?=[A-Za-z0-9_])", linha):
                         erros.append(f"espaco em identificador: {linha.strip()}")
-                    if "branding/orion-email" in linha:
+                    if re.search(r"branding[/\\]+orion-email(?:[/\\]|$)", linha):
                         erros.append(f"caminho inexistente branding/orion-email: {linha.strip()}")
+
+    # 4b. PNG do branding: quadrado vira emblema do tamanho; arte larga
+    #     NAO pode virar emblema quadrado (B-P5).
+    branding = os.path.join(src, "comm", "mail", "branding", "orion")
+    emblemas = {}
+    for tam in (16, 24, 32, 48, 64, 128, 256, 512):
+        p = os.path.join(RAIZ_REPO, "assets", "icones", f"orion-{tam}.png")
+        if os.path.isfile(p):
+            with open(p, "rb") as f:
+                emblemas[tam] = f.read()
+    for base, _dirs, arquivos in os.walk(branding):
+        for nome in arquivos:
+            if not nome.lower().endswith(".png"):
+                continue
+            caminho = os.path.join(base, nome)
+            with open(caminho, "rb") as f:
+                dados = f.read()
+            if len(dados) < 24 or dados[:8] != b"\x89PNG\r\n\x1a\n":
+                continue
+            larg = int.from_bytes(dados[16:20], "big")
+            alt = int.from_bytes(dados[20:24], "big")
+            rel = os.path.relpath(caminho, src)
+            if larg != alt and (dados[:16] + dados[24:]) in {
+                    e[:16] + e[24:] for e in emblemas.values()}:
+                erros.append(f"arte larga virou emblema quadrado: {rel}")
+            if larg == alt and larg in emblemas and dados != emblemas[larg]:
+                erros.append(f"icone quadrado {larg}px nao e o emblema Orion: {rel}")
 
     # 5. Sintaxe: shell dos .sh e Python dos .configure/moz.build.
     for rel in ("comm/mail/confvars.sh",
@@ -162,28 +221,55 @@ def conferir(src):
         caminho = os.path.join(src, rel)
         if os.path.isfile(caminho):
             try:
-                compile(open(caminho, encoding="utf-8").read(), rel, "exec")
+                with open(caminho, "rb") as f:
+                    compile(decodificar(f.read()), rel, "exec")
             except SyntaxError as e:
                 erros.append(f"sintaxe Python quebrada em {rel}: {e}")
     return erros
+
+
+def _quebrar(src, cenario):
+    if cenario == "gecko":
+        # Literal desconhecido: a trava do aplicar-orion tem que barrar.
+        alvo = os.path.join(src, "comm/mail/app/moz.build")
+        with open(alvo, encoding="utf-8") as f:
+            t = f.read()
+        with open(alvo, "w", encoding="utf-8") as f:
+            f.write(t.replace('GeckoProgram("betterbird")',
+                              'GeckoProgram("betterbird-x")'))
+    elif cenario == "utf16":
+        # Nome da base em UTF-16 injetado DEPOIS da troca: a conferencia
+        # tem que enxergar (B-P3), nao aprovar cega.
+        alvo = os.path.join(src, "comm/mail/branding/orion/injetado.ftl")
+        with open(alvo, "wb") as f:
+            f.write("-brand-full-name = Mozilla Thunderbird\n".encode("utf-16"))
+    elif cenario == "mozilla-orion":
+        alvo = os.path.join(src, "comm/mail/branding/orion/injetado.ftl")
+        with open(alvo, "w", encoding="utf-8") as f:
+            f.write("-brand-full-name = Mozilla Orion Email\n")
+    elif cenario == "png-largo":
+        # Arte larga substituida pelo emblema quadrado (B-P5).
+        alvo = os.path.join(src, "comm/mail/branding/orion/about-logo.png")
+        with open(os.path.join(RAIZ_REPO, "assets/icones/orion-256.png"), "rb") as f:
+            emblema = f.read()
+        # Cabecalho diz 600x200, conteudo e o emblema: guarda tem que pegar.
+        falso = emblema[:16] + (600).to_bytes(4, "big") + (200).to_bytes(4, "big") + emblema[24:]
+        with open(alvo, "wb") as f:
+            f.write(falso)
 
 
 def preflight(quebrar=False):
     with tempfile.TemporaryDirectory(prefix="orion-preflight-") as tmp:
         src = os.path.join(tmp, "base153")
         shutil.copytree(FIXTURE, src)
-        if quebrar:
-            # Literal desconhecido: a trava do aplicar-orion tem que barrar.
-            alvo = os.path.join(src, "comm/mail/app/moz.build")
-            with open(alvo, encoding="utf-8") as f:
-                t = f.read()
-            with open(alvo, "w", encoding="utf-8") as f:
-                f.write(t.replace('GeckoProgram("betterbird")',
-                                  'GeckoProgram("betterbird-x")'))
+        if quebrar == "gecko":
+            _quebrar(src, quebrar)
         r = rodar_aplicar(src)
         if r.returncode != 0:
             print(r.stdout[-2000:], r.stderr[-2000:])
             return falhar("aplicar-orion.py nao passou na fixture")
+        if quebrar and quebrar != "gecko":
+            _quebrar(src, quebrar)
         erros = conferir(src)
         if erros:
             for e in erros:
@@ -203,11 +289,11 @@ def preflight(quebrar=False):
 
 def main():
     if "--teste-negativo" in sys.argv:
-        codigo = preflight(quebrar=True)
-        if codigo == 0:
-            print("TESTE NEGATIVO FALHOU: fixture quebrada passou na guarda!")
-            return 1
-        print("TESTE NEGATIVO OK: fixture quebrada foi barrada.")
+        for cenario in ("gecko", "utf16", "mozilla-orion", "png-largo"):
+            if preflight(quebrar=cenario) == 0:
+                print(f"TESTE NEGATIVO FALHOU: cenario {cenario} passou na guarda!")
+                return 1
+            print(f"TESTE NEGATIVO OK: cenario {cenario} foi barrado.")
         return 0
     return preflight()
 

@@ -3,12 +3,22 @@
 def aplicar_identidade_binario(raiz="."):
     import os,re as _re
     Q=chr(34);A=chr(39)
+    def _ler(fp):
+        # UTF-16 (com BOM) nao pode escapar da troca nem da conferencia
+        # (B-P3): decodifica, troca no texto e regrava na mesma codificacao.
+        d=open(fp,"rb").read()
+        if d[:2] in (b"\xff\xfe",b"\xfe\xff"):
+            return d.decode("utf-16"),"utf-16"
+        if b"\x00" in d and _re.search(rb"(?:[ -~]\x00){8,}|(?:\x00[ -~]){8,}",d):
+            enc="utf-16-le" if d[1:2]==b"\x00" else "utf-16-be"
+            return d.decode(enc),enc
+        return d.decode("utf-8",errors="ignore"),"utf-8"
     def troca(rel,pares):
         fp=os.path.join(raiz,rel)
         if not os.path.exists(fp): raise SystemExit("ERRO: nao encontrado "+rel)
-        t=open(fp,encoding="utf-8",errors="ignore").read();o=t
+        t,enc=_ler(fp);o=t
         for a,b in pares: t=_re.sub(a,b,t)
-        if t!=o: open(fp,"w",encoding="utf-8").write(t)
+        if t!=o: open(fp,"wb").write(t.encode(enc))
         print("identidade:",rel)
     aspas="["+Q+A+"]"
     troca("comm/mail/moz.configure",[("(MOZ_APP_NAME.*?)"+aspas+"(?:betterbird|thunderbird)"+aspas,lambda m:m.group(1)+Q+"orion-email"+Q),("comm/mail/branding/(?:betterbird|thunderbird)","comm/mail/branding/orion"),("(MOZ_APP_DISPLAYNAME.*?)"+aspas+"(?:Betterbird|Thunderbird)"+aspas,lambda m:m.group(1)+Q+"Orion Email"+Q)])
@@ -44,18 +54,23 @@ def aplicar_identidade_binario(raiz="."):
     troca("comm/mail/app/moz.build",[(r'GeckoProgram\("betterbird-bin"\)','GeckoProgram("orion-email-bin")'),(r'GeckoProgram\("betterbird"\)','GeckoProgram("orion-email")'),(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\s*\+\s*"-bin"\)','GeckoProgram("orion-email-bin")'),(r'GeckoProgram\(CONFIG\["MOZ_APP_NAME"\]\)','GeckoProgram("orion-email")')])
     troca("comm/mail/app/no-pie/moz.build",[(r'Program\("betterbird"\)','Program("orion-email")')])     
     troca("comm/mail/installer/windows/moz.build",[(r'(MOZ_TOAST_APP_NAME.*?)"Betterbird"',lambda m:m.group(1)+'"OrionEmail"')])     
+    # Comparacoes com MOZ_APP_NAME em qualquer forma usual (==, !=, in,
+    # invertida, espacamento livre) e tambem em .build/.in: comparacao
+    # esquecida vira condicao falsa silenciosa (menor 6 da frente B).
+    _cmp=_re.compile(r"(MOZ_APP_NAME\s*(?:==|!=)\s*["+Q+A+r"])(?:betterbird|thunderbird)(["+Q+A+r"])"
+                     r"|(["+Q+A+r"])(?:betterbird|thunderbird)(["+Q+A+r"]\s*(?:==|!=)\s*MOZ_APP_NAME)")
+    def _cmp_sub(m):
+        return (m.group(1)+"orion-email"+m.group(2)) if m.group(1) else (m.group(3)+"orion-email"+m.group(4))
+    _em=_re.compile(r"(MOZ_APP_NAME\s+(?:not\s+)?in\s*[\(\[][^)\]]*?["+Q+A+r"])(?:betterbird|thunderbird)(["+Q+A+r"])",_re.S)
     for base,dirs,files in os.walk(os.path.join(raiz,"comm")):
         dirs[:]=[d for d in dirs if d not in {".git","obj","node_modules"}]
         for f in files:
-            if not f.endswith((".py",".configure",".sh",".js",".mjs")): continue
+            if not f.endswith((".py",".configure",".sh",".js",".mjs",".build",".in")): continue
             fp=os.path.join(base,f)
-            try: t=open(fp,encoding="utf-8",errors="ignore").read()
+            try: t,enc=_ler(fp)
             except OSError: continue
-            n=t
-            for velho in ("betterbird","thunderbird"):
-                n=n.replace("MOZ_APP_NAME == "+Q+velho+Q,"MOZ_APP_NAME == "+Q+"orion-email"+Q)
-                n=n.replace("MOZ_APP_NAME == "+A+velho+A,"MOZ_APP_NAME == "+A+"orion-email"+A)
-            if n!=t: open(fp,"w",encoding="utf-8").write(n);print("MOZ_APP_NAME:",fp)
+            n=_em.sub(r"\g<1>orion-email\g<2>",_cmp.sub(_cmp_sub,t))
+            if n!=t: open(fp,"wb").write(n.encode(enc));print("MOZ_APP_NAME:",fp)
     # MOZ_THUNDERBIRD e a flag interna de compilacao do modulo mail (o
     # codigo da base testa esse define); nao e nome visivel nem identidade
     # do produto, por isso so esse token exato sai da trava abaixo.
@@ -65,17 +80,25 @@ def aplicar_identidade_binario(raiz="."):
     for rel in alvos:
         fp=os.path.join(raiz,rel)
         if not os.path.exists(fp): print("AVISO ausente",rel);continue
-        achou+=1;t=open(fp,encoding="utf-8",errors="ignore").read()
-        linhas=[l.replace("MOZ_THUNDERBIRD","") for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
+        achou+=1;t,_enc=_ler(fp)
+        # Excecoes classificadas (rebrand controlado): token interno da
+        # base e URL funcional de suporte/complementos preservada de
+        # proposito (B-P2); qualquer outro resto derruba.
+        t=_re.sub(r"https?://[^\s\"']*(?:support\.mozilla\.org|addons\.mozilla\.org)[^\s\"']*","",t)
+        linhas=[l.replace("MOZ_THUNDERBIRD","").replace("ThunderbirdBranding","") for l in t.splitlines() if not l.strip().startswith(("#","//",";"))]
         if _re.search("betterbird|thunderbird",chr(10).join(linhas),_re.I): raise SystemExit("ERRO FATAL: sobrou Betterbird/Thunderbird em "+rel)
     if achou==0: raise SystemExit("ERRO FATAL: conferencia branding nao achou arquivos")
     for _mk in ("comm/mail/installer/Makefile.in","comm/mail/installer/windows/Makefile.in"):
         _t=open(os.path.join(raiz,_mk),encoding="utf-8",errors="ignore").read()
         if not _re.search(r"(?m)^MOZ_PKG_APPNAME\s*=\s*orion-email\s*$",_t): raise SystemExit("ERRO FATAL: MOZ_PKG_APPNAME nao virou orion-email em "+_mk)
         if _re.search(r"(?im)^MOZ_PKG_(APPNAME|DIR)\s*=.*(betterbird|thunderbird)",_t): raise SystemExit("ERRO FATAL: MOZ_PKG ainda aponta para a base em "+_mk)
-    _app=open(os.path.join(raiz,"comm/mail/app/moz.build"),encoding="utf-8",errors="ignore").read()
-    if 'GeckoProgram("orion-email")' not in _app or 'GeckoProgram("orion-email-bin")' not in _app or "betterbird" in _app.lower(): raise SystemExit("ERRO FATAL: GeckoProgram orion-email ausente em comm/mail/app/moz.build")
-    _mc=open(os.path.join(raiz,"comm/mail/moz.configure"),encoding="utf-8",errors="ignore").read()
+    _app,_e=_ler(os.path.join(raiz,"comm/mail/app/moz.build"))
+    _app_limpo=_app.replace("MOZ_THUNDERBIRD","").replace("ThunderbirdBranding","")
+    if 'GeckoProgram("orion-email")' not in _app or 'GeckoProgram("orion-email-bin")' not in _app or _re.search("betterbird|thunderbird",_app_limpo,_re.I): raise SystemExit("ERRO FATAL: GeckoProgram orion-email ausente ou nome da base em comm/mail/app/moz.build")
+    # package-manifest.in tambem conferido pos-troca (menor 3).
+    _pm,_e=_ler(os.path.join(raiz,"comm/mail/installer/package-manifest.in"))
+    if "orion-email.exe" not in _pm or _re.search("betterbird|thunderbird",_pm.replace("MOZ_THUNDERBIRD",""),_re.I): raise SystemExit("ERRO FATAL: package-manifest.in sem orion-email.exe ou com nome da base")
+    _mc,_e=_ler(os.path.join(raiz,"comm/mail/moz.configure"))
     if not _re.search(r'imply_option\("MOZ_APP_NAME",\s*"orion-email"\)',_mc): raise SystemExit("ERRO FATAL: MOZ_APP_NAME nao virou orion-email em comm/mail/moz.configure")
     print("OK identidade: orion-email/Orion Email branding/orion")
 """Aplica a identidade Orion sobre a árvore Betterbird/Thunderbird 153 já
@@ -98,43 +121,146 @@ if os.path.isdir(destino):
     shutil.rmtree(destino)
 shutil.copytree(origem, destino)
 
-TROCAS = [
-    ("Betterbird", "Orion Email"), ("BETTERBIRD", "ORION_EMAIL"), ("THUNDERBIRD", "ORION_EMAIL"),
-    ("betterbird", "orion-email"), ("BETTERBIRD", "ORION_EMAIL"), ("THUNDERBIRD", "ORION_EMAIL"),
-    ("Thunderbird", "Orion Email"), ("thunderbird", "orion-email"),
-]
 ICONES = os.path.join(PROJ, "assets", "icones")
+REPO = b"https://github.com/Munhrar/orion-email"
+# Manifesto curto do rebrand controlado (frente B, 0.3.2). Variante
+# longa/especifica primeiro; cada variante tem destino proprio:
+#   Mozilla Thunderbird/Betterbird -> Orion Email   (nunca "Mozilla Orion Email", B-P1)
+#   Thunderbird/Betterbird Project -> Orion Email Project
+#   eu.betterbird.Betterbird       -> eu.orion-email.OrionEmail (ID sem espaco)
+#   BETTERBIRD_FOO / MOZ_BETTERBIRD-> ORION_EMAIL_FOO / MOZ_ORION_EMAIL
+#   betterbird_foo / foo_betterbird-> orion_email_foo / foo_orion_email
+#   BetterbirdFoo / FooBetterbird  -> OrionEmailFoo / FooOrionEmail
+#   Betterbird/Thunderbird         -> Orion Email (exibicao)
+#   betterbird/thunderbird         -> orion-email (caminho/exe)
+# Nomes internos fixos da base NAO sao identidade visivel e ficam:
+INTERNOS = (b"MOZ_THUNDERBIRD", b"ThunderbirdBranding",
+            b"thunderbird-branding.js", b"thunderbird.VisualElementsManifest.xml",
+            b"thunderbird-compact-dark@mozilla.org")
+# URLs (B-P2): funcional de servico nao vira repo. Suporte Mozilla
+# (com %VERSION%/%LOCALE%/%OS%) e complementos sao preservados como
+# estao -- a ajuda da base continua funcional para o fork; URL de
+# atualizacao aponta para as releases do Orion (atualizacao e pelo
+# GitHub); URL so de exibicao (site/doacao da base) vira o repo.
+
+def _classificar_url(url):
+    baixo = url.lower()
+    if b"support.mozilla.org" in baixo or b"addons.mozilla.org" in baixo:
+        return url  # funcional: preserva versao/locale/topico
+    if b"aus." in baixo or b"/update/" in baixo or b"update." in baixo:
+        return REPO + b"/releases"
+    if re.search(rb"%(?:VERSION|LOCALE|OS|APP|CHANNEL)%", url):
+        return url  # servico parametrizado: nao destruir
+    return REPO
 
 def trocar_nomes_bytes(dados):
-    # URLs da base primeiro (senao viram dominio inexistente)
-    dados = re.sub(rb"https?://[^\s\"']*betterbird[^\s\"']*",
-                   b"https://github.com/Munhrar/orion-email", dados, flags=re.I)
-    dados = re.sub(rb"https?://[^\s\"']*thunderbird[^\s\"']*",
-                   b"https://github.com/Munhrar/orion-email", dados, flags=re.I)
-    for a, b in TROCAS:
-        dados = re.sub(rb"(?i)(?<=[A-Za-z0-9_])(?:betterbird|thunderbird)|(?:betterbird|thunderbird)(?=[A-Za-z0-9_])", b"OrionEmail", dados).replace(a.encode(), b.encode())  # identificador nao pode ter espaco (quebra NSIS)
-    # qualquer outra caixa (BetterBird, BETTERBIRD parcial etc.)
-    dados = re.sub(rb"betterbird", b"Orion Email", dados, flags=re.I)
-    dados = re.sub(rb"thunderbird", b"Orion Email", dados, flags=re.I); dados = dados.replace(b"mail/branding/orion-email", b"mail/branding/orion")  # a pasta do branding e "orion": LOCALE_RELATIVEDIR=mail/branding/betterbird/locales (locales/Makefile.in) nao pode virar orion-email (falha da exec. 17)
+    protegidos = []
+
+    def proteger(valor):
+        protegidos.append(valor)
+        return b"\x00ORIONPROTEGIDO%d\x00" % (len(protegidos) - 1)
+
+    dados = re.sub(rb"https?://[^\s\"'<>\)\]]+",
+                   lambda m: proteger(_classificar_url(m.group(0)))
+                   if re.search(rb"betterbird|thunderbird", m.group(0), re.I)
+                   else m.group(0), dados)
+    for interno in INTERNOS:
+        dados = dados.replace(interno, proteger(interno))
+    # Variantes longas primeiro (B-P1).
+    dados = re.sub(rb"(?i)\bMozilla[ \t]+(?:Thunderbird|Betterbird)\b", b"Orion Email", dados)
+    dados = re.sub(rb"(?i)\b(?:Thunderbird|Betterbird)[ \t]+Project\b", b"Orion Email Project", dados)
+    # ID pontuado: segmento capitalizado nunca ganha espaco (o
+    # minusculo vira orion-email na troca de caminho abaixo).
+    dados = re.sub(rb"(?<=\.)(?:Betterbird|Thunderbird)(?=\.|[^A-Za-z0-9_-]|$)",
+                   b"OrionEmail", dados)
+    # MAIUSCULAS coladas ou soltas (antes do identificador generico).
+    dados = dados.replace(b"BETTERBIRD", b"ORION_EMAIL").replace(b"THUNDERBIRD", b"ORION_EMAIL")
+    # snake_case colado.
+    dados = re.sub(rb"(?<![A-Za-z0-9])(?:betterbird|thunderbird)(?=_)", b"orion_email", dados)
+    dados = re.sub(rb"(?<=_)(?:betterbird|thunderbird)(?![A-Za-z0-9])", b"orion_email", dados)
+    # Identificador colado (CamelCase/digito): sem espaco.
+    dados = re.sub(rb"(?i)(?<=[A-Za-z0-9])(?:betterbird|thunderbird)|(?:betterbird|thunderbird)(?=[A-Za-z0-9])",
+                   b"OrionEmail", dados)
+    # Exibicao e caminho.
+    dados = dados.replace(b"Betterbird", b"Orion Email").replace(b"Thunderbird", b"Orion Email")
+    dados = dados.replace(b"betterbird", b"orion-email").replace(b"thunderbird", b"orion-email")
+    # Qualquer outra caixa (BetterBird etc.).
+    dados = re.sub(rb"betterbird|thunderbird", b"Orion Email", dados, flags=re.I)
+    # A pasta do branding e "orion", nao "orion-email" (exec. 17);
+    # vale tambem para caminho com barra invertida (menor 3).
+    dados = dados.replace(b"mail/branding/orion-email", b"mail/branding/orion")
+    dados = dados.replace(b"mail\\branding\\orion-email", b"mail\\branding\\orion")
+    dados = dados.replace(b"branding/orion-email/", b"branding/orion/")
+    dados = dados.replace(b"branding\\orion-email\\", b"branding\\orion\\")
+    # Idem com barra escapada em string de codigo (mail\\branding\\...).
+    dados = dados.replace(b"branding\\\\orion-email\\\\", b"branding\\\\orion\\\\")
+    for i, valor in enumerate(protegidos):
+        dados = dados.replace(b"\x00ORIONPROTEGIDO%d\x00" % i, valor)
     return dados
+
+def _decodificar(dados, caminho):
+    """(bytes utf-8, codificacao original). UTF-16 nao escapa (B-P3);
+    binario com NUL que nao e UTF-16 falha fechado em vez de corromper."""
+    if dados[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return dados.decode("utf-16").encode("utf-8"), "utf-16"
+    if b"\x00" in dados:
+        if re.search(rb"(?:[ -~]\x00){8,}", dados) and dados[1:2] == b"\x00":
+            return dados.decode("utf-16-le").encode("utf-8"), "utf-16-le"
+        if re.search(rb"(?:\x00[ -~]){8,}", dados) and dados[0:1] == b"\x00":
+            return dados.decode("utf-16-be").encode("utf-8"), "utf-16-be"
+        raise SystemExit("ERRO: arquivo binario/UTF-16 nao reconhecido, "
+                         "troca nao aplicada (falha fechada): " + caminho)
+    return dados, "utf-8"
 
 def trocar_nomes_arquivo(caminho):
     with open(caminho, "rb") as f:
         dados = f.read()
-    novo = trocar_nomes_bytes(dados)
-    if novo != dados:
+    texto, enc = _decodificar(dados, caminho)
+    novo_texto = trocar_nomes_bytes(texto)
+    if novo_texto != texto:
         with open(caminho, "wb") as f:
-            f.write(novo)
+            f.write(novo_texto.decode("utf-8").encode(enc) if enc != "utf-8" else novo_texto)
         return True
     return False
 
-def icone_para(nome):
-    m = re.search(r"(\d+)", nome)
-    tam = m.group(1) if m else "256"
-    if tam not in ("16", "24", "32", "48", "64", "128", "256", "512"):
-        tam = "256"
-    return os.path.join(ICONES, f"orion-{tam}.png")
+def ler_texto(caminho):
+    with open(caminho, "rb") as f:
+        texto, _enc = _decodificar(f.read(), caminho)
+    return texto.decode("utf-8", errors="ignore")
 
+TAMANHOS_ICONE = (16, 24, 32, 48, 64, 128, 256, 512)
+
+def dimensoes_png(caminho):
+    with open(caminho, "rb") as f:
+        cab = f.read(24)
+    if len(cab) < 24 or cab[:8] != b"\x89PNG\r\n\x1a\n" or cab[12:16] != b"IHDR":
+        return None
+    return (int.from_bytes(cab[16:20], "big"), int.from_bytes(cab[20:24], "big"))
+
+def icone_para(nome, caminho=None):
+    """So icone quadrado vira emblema (B-P5). Arte larga (about-logo,
+    wordmark, banner) e preservada na proporcao original; dimensao
+    real do PNG manda, nome e so reserva quando o PNG e ilegivel."""
+    baixo = nome.lower()
+    if "wordmark" in baixo or "banner" in baixo:
+        print("PNG preservado (arte larga pelo nome):", nome)
+        return None
+    dim = dimensoes_png(caminho) if caminho else None
+    if dim is not None:
+        largura, altura = dim
+        if largura != altura:
+            print(f"PNG preservado (arte larga {largura}x{altura}):", nome)
+            return None
+        tam = min(TAMANHOS_ICONE, key=lambda t: (abs(t - largura), -t))
+        return os.path.join(ICONES, f"orion-{tam}.png")
+    m = re.search(r"(\d+)", nome)
+    if m and int(m.group(1)) in TAMANHOS_ICONE:
+        print("AVISO: PNG ilegivel, icone pelo tamanho do nome:", nome)
+        return os.path.join(ICONES, f"orion-{m.group(1)}.png")
+    print("PNG preservado (dimensao desconhecida, nao destruir arte):", nome)
+    return None
+
+FIXOS = {"thunderbird-branding.js", "thunderbird.VisualElementsManifest.xml"}
 for raiz, dirs, arquivos in os.walk(destino):
     for nome in arquivos:
         caminho = os.path.join(raiz, nome)
@@ -142,18 +268,29 @@ for raiz, dirs, arquivos in os.walk(destino):
         if baixo.endswith(".ico"):
             shutil.copyfile(os.path.join(ICONES, "orion.ico"), caminho); continue
         if baixo.endswith(".png"):
-            shutil.copyfile(icone_para(nome), caminho); continue
-        if baixo.endswith((".svg", ".icns")):
-            continue  # Windows nao usa; manter nao quebra o build
-        try:
-            trocar_nomes_arquivo(caminho)
-        except IsADirectoryError:
+            icone = icone_para(nome, caminho)
+            if icone:
+                shutil.copyfile(icone, caminho)
             continue
-    # renomear arquivos/pastas com betterbird/thunderbird no nome
-    for nome in list(dirs) + list(arquivos):
+        if baixo.endswith((".icns", ".bmp", ".jpg", ".jpeg", ".gif", ".webp")):
+            # Binario de imagem: trocar bytes desloca/corrompe (menor 5);
+            # substituir a imagem em si fica registrado como adiado.
+            continue
+        # .svg e texto XML: recebe a troca de nomes (imagem nao trocada).
+        trocar_nomes_arquivo(caminho)
+# Renomear arquivos/pastas com nome da base, de baixo para cima (pasta
+# renomeada nao esconde o conteudo) e com colisao falhando fechado
+# antes de sobrescrever (menores 3/4). Nomes internos fixos ficam.
+for raiz, dirs, arquivos in os.walk(destino, topdown=False):
+    for nome in list(arquivos) + list(dirs):
+        if nome in FIXOS:
+            continue
         if "betterbird" in nome.lower() or "thunderbird" in nome.lower():
             novo_nome = re.sub(r"betterbird|thunderbird", "orion-email", nome, flags=re.I)
-            os.rename(os.path.join(raiz, nome), os.path.join(raiz, novo_nome))
+            de, para = os.path.join(raiz, nome), os.path.join(raiz, novo_nome)
+            if os.path.exists(para):
+                sys.exit(f"ERRO: colisao de renomeacao {de} -> {para} ja existe; nada sobrescrito")
+            os.rename(de, para)
 
 # configure.sh da base traz MOZ_APP_DISPLAYNAME=Betterbird sem aspas; a
 # troca generica gera =Orion Email, que em shell vira atribuicao + comando
@@ -193,30 +330,50 @@ for padrao in ("comm/mail/locales/en-US/**/*.ftl",
                "comm/mail/branding/orion/**/*"):
     alvos += [a for a in glob.glob(os.path.join(SRC, padrao), recursive=True)
               if os.path.isfile(a)]
+BINARIOS = (".png", ".ico", ".bmp", ".jpg", ".jpeg", ".gif", ".webp", ".icns")
+alvos = sorted(set(alvos))
+if not alvos:
+    sys.exit("ERRO: conferencia de textos nao achou arquivo nenhum (falha fechada)")
 trocados = 0
 for caminho in alvos:
-    if caminho.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")):
+    if caminho.lower().endswith(BINARIOS):
         continue
-    try:
-        if trocar_nomes_arquivo(caminho):
-            trocados += 1
-    except IsADirectoryError:
-        continue
+    if trocar_nomes_arquivo(caminho):
+        trocados += 1
 print(f"Textos de locale/instalador com nome Orion: {trocados} arquivos")
 
-# Conferencia dura: nada de Betterbird nos textos visiveis.
+# Conferencia dura: nenhum dos dois nomes da base nos textos visiveis
+# (UTF-16 decodificado, B-P3), fora das excecoes classificadas:
+# internos fixos e URL funcional preservada (B-P2). Nome de arquivo/
+# pasta restante e caminho branding/orion-email (com / ou \) tambem
+# derrubam (menor 3).
 sobrou = []
 for caminho in alvos:
-    if caminho.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")):
+    if caminho.lower().endswith(BINARIOS):
         continue
-    try:
-        if b"betterbird" in open(caminho, "rb").read().lower():
-            sobrou.append(os.path.relpath(caminho, SRC))
-    except IsADirectoryError:
-        pass
+    t = ler_texto(caminho)
+    for interno in INTERNOS:
+        t = t.replace(interno.decode(), "")
+    t = re.sub(r"https?://[^\s\"']*(?:support\.mozilla\.org|addons\.mozilla\.org)[^\s\"']*", "", t)
+    t = re.sub(r"https?://[^\s\"']*%(?:VERSION|LOCALE|OS|APP|CHANNEL)%[^\s\"']*", "", t)
+    if re.search(r"betterbird|thunderbird", t, re.I):
+        sobrou.append(os.path.relpath(caminho, SRC))
+    if "Mozilla Orion Email" in t:
+        sobrou.append(os.path.relpath(caminho, SRC) + " (Mozilla Orion Email)")
+    if re.search(r"branding[/\\]+orion-email(?:[/\\]|$)", t):
+        sobrou.append(os.path.relpath(caminho, SRC) + " (branding/orion-email)")
+for raiz, dirs, arquivos in os.walk(destino):
+    for nome in list(dirs) + list(arquivos):
+        if nome not in FIXOS and re.search(r"betterbird|thunderbird", nome, re.I):
+            sobrou.append("nome restante: " + os.path.relpath(os.path.join(raiz, nome), SRC))
 if sobrou:
-    sys.exit("ERRO: ainda ha Betterbird em textos visiveis: " + ", ".join(sobrou[:20]))
-print("OK: nenhum Betterbird nos textos de locale/instalador/branding"); _makefile_locales = os.path.join(destino, "locales", "Makefile.in"); (os.path.isfile(_makefile_locales) and b"LOCALE_RELATIVEDIR=mail/branding/orion/locales" in open(_makefile_locales, "rb").read()) or sys.exit("ERRO: locales/Makefile.in do branding nao aponta para mail/branding/orion/locales (LOCALE_RELATIVEDIR); a pasta do branding e orion, nao orion-email (falha da exec. 17 no alvo misc)."); _caminhos_ruins = [os.path.relpath(c, SRC) for c in glob.glob(os.path.join(destino, "**", "*"), recursive=True) if os.path.isfile(c) and not c.lower().endswith((".png", ".ico", ".bmp", ".jpg", ".svg", ".icns")) and b"branding/orion-email" in open(c, "rb").read()]; (not _caminhos_ruins) or sys.exit("ERRO: caminho branding/orion-email inexistente em: " + ", ".join(_caminhos_ruins[:20])); print("OK: LOCALE_RELATIVEDIR aponta para mail/branding/orion/locales")
+    sys.exit("ERRO: ainda ha nome da base em textos visiveis: " + ", ".join(sobrou[:20]))
+print("OK: nenhum Betterbird/Thunderbird nos textos de locale/instalador/branding")
+_makefile_locales = os.path.join(destino, "locales", "Makefile.in")
+if not (os.path.isfile(_makefile_locales)
+        and "LOCALE_RELATIVEDIR=mail/branding/orion/locales" in ler_texto(_makefile_locales)):
+    sys.exit("ERRO: locales/Makefile.in do branding nao aponta para mail/branding/orion/locales (LOCALE_RELATIVEDIR); a pasta do branding e orion, nao orion-email (falha da exec. 17 no alvo misc).")
+print("OK: LOCALE_RELATIVEDIR aponta para mail/branding/orion/locales")
 
 # Nomes internos FIXOS da base (nao sao identidade visivel): a troca
 # generica de nomes acima quebra referencias que ficam fora da pasta

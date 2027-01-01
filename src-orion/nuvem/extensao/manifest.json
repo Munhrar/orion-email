@@ -34,5 +34,5 @@
     "https://api.dropboxapi.com/*",
     "https://www.dropbox.com/*"
   ],
-  "version": "0.3.1"
+  "version": "0.3.2"
 }

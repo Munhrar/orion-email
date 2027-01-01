@@ -1,4 +1,4 @@
-// Freya IA — painel do Orion Email v0.3.1 (pt-BR).
+// Freya IA — painel do Orion Email v0.3.2 (pt-BR).
 const resp = document.getElementById("resposta");
 const $ = id => document.getElementById(id);
 const mostrar = t => { resp.textContent = t; };
@@ -120,19 +120,56 @@ $("assinatura").onclick = () => {
     `${contato ? "\n📱 " + contato : ""}\n✉ Orion Email`);
 };
 
+// C-P8: abrir o painel carrega o que ja esta salvo nos campos. Sem isso,
+// clicar Salvar sem redigitar apagava regras, endpoint, modelo e chave.
+// Salvar espera o carregamento terminar; se ele falhar, nao salva por cima.
+let regraCarregada = "";
+function rotuloFoco(foco) {
+  $("foco").textContent = foco
+    ? "Modo foco: LIGADO (clique para desligar)"
+    : "Modo foco: desligado (clique para ligar)";
+}
+const carregamento = (async () => {
+  const cfg = await messenger.storage.local.get(
+    ["vip", "palavrasImportantes", "regras", "foco",
+     "iaEndpoint", "iaModelo", "iaChave"]);
+  $("vip").value = (cfg.vip || []).join(", ");
+  $("palavras").value = (cfg.palavrasImportantes || []).join(", ");
+  const regraTela = (cfg.regras || []).find(r => r && r.acao === "lido");
+  regraCarregada = regraTela ? (regraTela.palavra || "") : "";
+  $("regra").value = regraCarregada;
+  $("ia-endpoint").value = cfg.iaEndpoint || "";
+  $("ia-modelo").value = cfg.iaModelo || "";
+  $("ia-chave").value = cfg.iaChave || "";
+  rotuloFoco(!!cfg.foco);
+  return true;
+})().catch(e => {
+  mostrar("Não consegui carregar suas configurações salvas (" + e +
+    "). Não vou salvar por cima para não apagar nada; feche e abra o painel.");
+  return false;
+});
+
 $("salvar-regras").onclick = async () => {
+  if (!(await carregamento)) return;
   const lista = s => s.split(",").map(x => x.trim()).filter(Boolean);
   const regra = $("regra").value.trim();
+  // Preserva regras que nao sao a desta tela (ex.: acao "avisar").
+  const { regras: regrasAtuais = [] } =
+    await messenger.storage.local.get("regras");
+  const outras = (regrasAtuais || []).filter(r =>
+    !(r && r.acao === "lido" && r.palavra === regraCarregada));
   await messenger.storage.local.set({
     vip: lista($("vip").value),
     palavrasImportantes: lista($("palavras").value),
-    regras: regra ? [{ palavra: regra, acao: "lido" }] : [],
+    regras: regra ? outras.concat([{ palavra: regra, acao: "lido" }]) : outras,
   });
+  regraCarregada = regra;
   mostrar("Avisos de email importante e regra salvos.");
 };
 $("foco").onclick = async () => {
   const { foco } = await messenger.storage.local.get("foco");
   await messenger.storage.local.set({ foco: !foco });
+  rotuloFoco(!foco);
   mostrar(!foco ? "Modo foco LIGADO: sem avisos da Freya."
                : "Modo foco desligado: avisos de volta.");
 };
@@ -166,28 +203,73 @@ $("atualizar").onclick = async () => {
     : `Você já está na versão mais nova (${r.atual}).`);
 };
 $("salvar-ia").onclick = async () => {
+  if (!(await carregamento)) return;
+  const endpoint = $("ia-endpoint").value.trim();
+  const chave = $("ia-chave").value.trim();
+  // Endpoint preenchido sem ser endereco valido nao salva como sucesso.
+  if (endpoint && !/^https?:\/\/\S+$/.test(endpoint)) {
+    mostrar("Endpoint inválido: cole o endereço completo da API " +
+      "(começando com https://) ou deixe vazio para usar o Ollama local. Nada foi salvo.");
+    return;
+  }
   await messenger.storage.local.set({
-    iaEndpoint: $("ia-endpoint").value.trim(),
+    iaEndpoint: endpoint,
     iaModelo: $("ia-modelo").value.trim(),
-    iaChave: $("ia-chave").value.trim(),
+    iaChave: chave,
   });
   mostrar("IA salva. Endpoint vazio = Ollama local.");
 };
 
 
-// v0.3.1: atualizar e configurar nuvem DENTRO do programa (sem .bat solto)
-(function(){
-  const api=(typeof browser!=="undefined"?browser:chrome);
-  const status=document.getElementById("orion-acoes-status");
-  async function chamar(tipo,msg){
-    if(status)status.textContent=msg;
-    try{
-      const r=await api.runtime.sendNativeMessage("orion_nuvem",{tipo});
-      if(status)status.textContent=(r&&r.mensagem)?r.mensagem:"Pronto.";
-    }catch(e){ if(status)status.textContent="Nao consegui: "+(e&&e.message?e.message:e)+" Reinicie o Orion Email e tente de novo."; }
+// v0.3.2: atualizar e configurar nuvem DENTRO do programa (sem .bat solto).
+// C-F1: o <script> fica depois dos botoes no popup.html; mesmo assim, se um
+// botao nao for encontrado, o erro aparece na tela (nunca falha calado).
+(function () {
+  const api = (typeof browser !== "undefined" ? browser : chrome);
+  const status = document.getElementById("orion-acoes-status");
+  function avisar(texto) {
+    if (status) status.textContent = texto;
+    else mostrar(texto);
   }
-  const a=document.getElementById("btn-atualizar-orion");
-  const c=document.getElementById("btn-configurar-nuvem");
-  if(a)a.addEventListener("click",()=>chamar("atualizar-orion","Procurando atualizacao..."));
-  if(c)c.addEventListener("click",()=>chamar("configurar-nuvem","Procurando suas pastas sincronizadas..."));
+  async function chamar(tipo, msg) {
+    avisar(msg);
+    try {
+      const r = await api.runtime.sendNativeMessage("orion_nuvem", { tipo });
+      avisar((r && (r.mensagem || r.erro)) ? (r.mensagem || r.erro) : "Pronto.");
+    } catch (e) {
+      const detalhe = String((e && e.message) || e || "");
+      // C-P4: sem ajudante registrado (ex.: versao portatil em zip, que nao
+      // registra nada), o botao explica o caminho em vez de so falhar.
+      if (/native|host|ajudante|not found|no such|inexistente/i.test(detalhe)) {
+        avisar("O ajudante local do Orion Email não foi encontrado neste " +
+          "computador. Ele é registrado pela versão instalada (instalador). " +
+          "Se você está usando a versão portátil (zip), instale pelo " +
+          "instalador para os botões Atualizar/Configurar nuvem e os anexos " +
+          "grandes pela pasta sincronizada funcionarem. Se já instalou, " +
+          "reinicie o Orion Email e tente de novo.");
+      } else {
+        avisar("Não consegui: " + detalhe +
+          " Reinicie o Orion Email e tente de novo.");
+      }
+    }
+  }
+  function ligar() {
+    const a = document.getElementById("btn-atualizar-orion");
+    const c = document.getElementById("btn-configurar-nuvem");
+    if (!a || !c) {
+      avisar("Erro interno do painel: os botões Atualizar/Configurar nuvem " +
+        "não foram encontrados na tela. Feche e abra o painel; se continuar, " +
+        "reinstale o Orion Email pelo instalador (suas contas ficam).");
+      return;
+    }
+    a.addEventListener("click", () =>
+      chamar("atualizar-orion", "Procurando atualização..."));
+    c.addEventListener("click", () =>
+      chamar("configurar-nuvem", "Procurando suas pastas sincronizadas..."));
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ligar);
+  } else {
+    ligar();
+  }
 })();

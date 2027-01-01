@@ -73,7 +73,9 @@ $conteudo = @{
     description = 'Orion Nuvem - grava anexos grandes na pasta sincronizada'
     path = (Join-Path $base 'orion-nuvem-host.bat')
     type = 'stdio'
-    allowed_extensions = @('orion-nuvem@orion-email')
+    # C-P5: as DUAS extensoes. So orion-nuvem (versoes antigas) em HKCU
+    # sombreava o registro do instalador e barrava os botoes da Freya.
+    allowed_extensions = @('freya-ia@orion-email', 'orion-nuvem@orion-email')
 } | ConvertTo-Json
 Set-Content -Path $manifesto -Value $conteudo -Encoding UTF8
 $chave = 'HKCU:\Software\Mozilla\NativeMessagingHosts\orion_nuvem'
@@ -84,6 +86,11 @@ Write-Host "  [ok] Ajudante local registrado (orion_nuvem)."
 
 Write-Host ""
 Write-Host "Agora, no Orion Email: Configuracoes > Composicao > Anexos >"
-Write-Host "adicionar Orion Nuvem, escolher o servico e colar o caminho da pasta."
+Write-Host "adicionar Orion Nuvem e escolher o servico. A pasta detectada e"
+Write-Host "escolhida com um clique na lista (nao digite caminho). Compartilhe"
+Write-Host "a pasta 'Orion Email - Anexos' no site do servico e cole o link na"
+Write-Host "configuracao: sem ele, anexo grande e bloqueado com aviso."
+Write-Host "Obs.: nas versoes atuais, o botao 'Configurar a nuvem de anexos'"
+Write-Host "no painel da Freya faz tudo isto dentro do programa."
 Write-Host ""
 Read-Host "Pressione Enter para fechar"

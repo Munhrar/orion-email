@@ -1,4 +1,4 @@
-// Freya IA — fundo do Orion Email v0.3.1.
+// Freya IA — fundo do Orion Email v0.3.2.
 // - Avisa atualização do GitHub (antiga removida na instalação, nunca duas).
 // - Lembretes de responder / envio agendado (alarmes).
 // - Aviso de email importante (remetentes VIP e palavras-chave).
@@ -7,7 +7,7 @@
 // - Lembrete semanal de backup das contas.
 // A Freya nunca envia email sozinha.
 const REPO = "Munhrar/orion-email";
-const VERSAO_ATUAL = "0.3.1";
+const VERSAO_ATUAL = "0.3.2";
 
 function comparar(a, b) {
   const pa = a.replace(/^v/, "").split(/[.-]/).map(x => parseInt(x) || 0);
@@ -67,14 +67,61 @@ async function agendarLembrete(texto, minutos) {
   return { ok: true, id };
 }
 
-messenger.alarms.create("verificar-atualizacao", { periodInMinutes: 720 });
-messenger.alarms.create("lembrete-backup", { periodInMinutes: 10080 });
+// C-P9: alarme so e criado se ainda nao existir. Recriar a cada abertura
+// reiniciava a contagem de 7 dias e o backup semanal nunca disparava para
+// quem abre o Orion todo dia.
+async function garantirAlarme(nome, periodoMinutos) {
+  try {
+    const existente = await messenger.alarms.get(nome);
+    if (!existente) {
+      messenger.alarms.create(nome, { periodInMinutes: periodoMinutos });
+    }
+  } catch (e) { /* sem alarme, a conferencia na abertura abaixo cobre */ }
+}
+
+const SEMANA_MS = 7 * 24 * 60 * 60 * 1000;
+async function avisarBackupSemanal() {
+  await messenger.storage.local.set({ ultimoAvisoBackup: Date.now() });
+  avisar("orion-backup", "Orion Email: backup das contas",
+    "Hora do backup semanal: Ferramentas > Exportar perfil. Suas contas agradecem.");
+}
+// Conferencia na abertura: cobre alarme perdido e PC desligado na hora certa.
+async function conferirBackupSemanal() {
+  try {
+    const { ultimoAvisoBackup } =
+      await messenger.storage.local.get("ultimoAvisoBackup");
+    if (!ultimoAvisoBackup) {
+      await messenger.storage.local.set({ ultimoAvisoBackup: Date.now() });
+    } else if (Date.now() - ultimoAvisoBackup >= SEMANA_MS) {
+      await avisarBackupSemanal();
+    }
+  } catch (e) { /* nunca travar a abertura */ }
+}
+// Lembretes avulsos: rearma os futuros e entrega/limpa os vencidos.
+async function rearmarLembretes() {
+  try {
+    const { lembretes = [] } = await messenger.storage.local.get("lembretes");
+    const agora = Date.now();
+    const futuros = [];
+    for (const l of lembretes || []) {
+      if (l.quando > agora) {
+        futuros.push(l);
+        messenger.alarms.create(l.id, { when: l.quando });
+      } else {
+        avisar(l.id, "Orion Email: lembrete da Freya", l.texto);
+      }
+    }
+    if (futuros.length !== (lembretes || []).length) {
+      await messenger.storage.local.set({ lembretes: futuros });
+    }
+  } catch (e) { /* nunca travar a abertura */ }
+}
+
+garantirAlarme("verificar-atualizacao", 720);
+garantirAlarme("lembrete-backup", 10080);
 messenger.alarms.onAlarm.addListener(async a => {
   if (a.name === "verificar-atualizacao") return verificarAtualizacao(false);
-  if (a.name === "lembrete-backup") {
-    return avisar("orion-backup", "Orion Email: backup das contas",
-      "Hora do backup semanal: Ferramentas > Exportar perfil. Suas contas agradecem.");
-  }
+  if (a.name === "lembrete-backup") return avisarBackupSemanal();
   const { lembretes = [] } = await messenger.storage.local.get("lembretes");
   const l = lembretes.find(x => x.id === a.name);
   if (l) {
@@ -83,6 +130,8 @@ messenger.alarms.onAlarm.addListener(async a => {
   }
 });
 verificarAtualizacao(false);
+conferirBackupSemanal();
+rearmarLembretes();
 
 async function aoChegarEmail(mensagem) {
   try {

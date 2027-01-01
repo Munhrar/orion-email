@@ -8,6 +8,9 @@
 #   uma unica entrada de desinstalacao.
 $ErrorActionPreference = 'Stop'
 $repo = 'Munhrar/orion-email'
+# C-P10: se algo falhar depois de fechar o programa (instalador, UAC),
+# reabre o Orion Email que ja estava instalado e avisa.
+try {
 Write-Host 'Procurando versao nova do Orion Email no GitHub...'
 $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'Orion-Email-Atualizador' }
 $asset = $rel.assets | Where-Object { $_.name -match 'instalador.*\.exe$' } | Select-Object -First 1
@@ -46,4 +49,13 @@ $exe = @("$env:ProgramFiles\Orion Email\orion-email.exe",
   Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($exe) { Start-Process $exe }
 Write-Host 'Pronto! Orion Email atualizado, uma versao so.'
+} catch {
+  Write-Host "Nao consegui atualizar: $($_.Exception.Message)"
+  $exe = @("$env:ProgramFiles\Orion Email\orion-email.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ($exe -and -not (Get-Process -Name 'orion-email' -ErrorAction SilentlyContinue)) {
+    Start-Process $exe
+    Write-Host 'Reabri o Orion Email na versao que ja estava instalada.'
+  }
+}
 pause

@@ -18,22 +18,39 @@ name: Build cliente Orion Email Windows (base Betterbird 153)
 #   -j3 (16 GB RAM), sem testes/debug, e WIN32_REDIST_DIR recalculado
 #   após o bootstrap (que baixa o toolchain MSVC para .mozbuild/vs).
 # - Packaging no Windows pode falhar sem certificado de assinatura
-#   (aviso do próprio Betterbird). Plano B automático: zipar
-#   obj-*/dist/bin (cliente portátil) e subir como artifact.
+#   (aviso do próprio Betterbird). Sem plano B dist/bin (A5, 01/01/2027):
+#   dist/bin não tem omni.ja, então a "reserva" sempre falhava tarde.
+#   mach package falhou = etapa falha na hora, com log guardado.
+# - Timeouts por etapa (A1): soma dos tetos do job build-windows = 342 min
+#   (< 350 do job). Bootstrap normal ~7 min, teto 35: passou disso é
+#   anomalia e falha cedo com log, não come o job inteiro (run nº 23:
+#   bootstrap 4h13 e o job morreria no teto sem instalador). Compilar
+#   teto 180 (histórico 162-201): run lenta legítima pode estourar NA
+#   ETAPA, com logs guardados, em vez de cancelamento mudo do job.
+# - Release nasce --draft com --target no commit do binário (A4): o
+#   atualizador interno busca releases/latest, então draft não é
+#   oferecido a ninguém até um humano inspecionar o screenshot e publicar.
+# - Concorrência (A9): cancel-in-progress false protege a run RODANDO,
+#   mas o grupo guarda no máximo UMA esperando: disparar uma terceira
+#   cancela a que estava na fila. Procedimento: cancelar a run velha
+#   ANTES de disparar a corrigida e disparar uma vez só.
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag da release (ex.: v0.3.1-windows)'
+        description: 'Tag da release (ex.: v0.3.2-windows)'
         required: true
-        default: 'v0.3.1-windows'
+        default: 'v0.3.2-windows'
 
+# A8: leitura no workflow inteiro; escrita só no job publicar-release,
+# que não roda código de terceiro (build.sh/mach rodam no build-windows).
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: build-cliente-orion-windows
+  # A9: ver procedimento no cabeçalho (grupo guarda só uma esperando).
+  group: build-cliente-orion-windows-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -43,13 +60,124 @@ jobs:
     needs: preflight-identidade
     runs-on: windows-2022
     timeout-minutes: 350
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          # A8: token não fica gravado na config git para código de terceiro ler
+          persist-credentials: false
+
+      # A6: tudo que pode falhar barato falha AQUI, em minutos, antes de
+      # baixar fontes/bootstrap/compilar por horas: insumos das extensões
+      # (manifestos parseiam, ícones, host scripts), ícone, instalador e
+      # langpack pt-BR (API responde, formato e versão 153 conferidos,
+      # com timeout e retry). O langpack baixado aqui é reutilizado na
+      # distribuição; se a ATN cair, a build para agora, não no fim.
+      - name: Validacao cedo de insumos e langpack (A6, falha fechada)
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          echo "[validacao-cedo] inicio $(date -u +%H:%M:%S) UTC; teto 5 min"
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.request, zipfile
+          ws = os.environ["GITHUB_WORKSPACE"]
+          obrigatorios = [
+              "src-orion/freya-ia/extensao/manifest.json",
+              "src-orion/freya-ia/extensao/background.js",
+              "src-orion/freya-ia/extensao/popup.html",
+              "src-orion/freya-ia/extensao/popup.js",
+              "src-orion/freya-ia/extensao/freya-avatar.png",
+              "src-orion/nuvem/extensao/manifest.json",
+              "src-orion/nuvem/extensao/background.js",
+              "src-orion/nuvem/extensao/gerenciar.html",
+              "src-orion/nuvem/extensao/gerenciar.js",
+              "src-orion/nuvem/extensao/orion-64.png",
+              "scripts/interno/atualizar-orion-email.ps1",
+              "scripts/interno/configurar-orion-nuvem.ps1",
+              "scripts/orion-nuvem-host.ps1",
+              "scripts/orion-nuvem-host.bat",
+              "scripts/aplicar-orion.py",
+              "assets/icones/orion.ico",
+              "installer/orion-email.nsi",
+          ]
+          faltando = [p for p in obrigatorios
+                      if not os.path.isfile(os.path.join(ws, p))
+                      or os.path.getsize(os.path.join(ws, p)) == 0]
+          if faltando:
+              sys.exit("ERRO insumos ausentes/vazios: " + ", ".join(faltando))
+          for man in ("src-orion/freya-ia/extensao/manifest.json",
+                      "src-orion/nuvem/extensao/manifest.json"):
+              with open(os.path.join(ws, man), encoding="utf-8") as f:
+                  dados = json.load(f)
+              if not dados.get("name"):
+                  sys.exit("ERRO manifesto sem name: " + man)
+              print("manifesto OK:", man)
+          # Langpack pt-BR da base 153: API + download + formato, com
+          # timeout/retry (antes: sem timeout, só depois de compilar).
+          api = "https://addons.thunderbird.net/api/v4/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
+          ultimo = None
+          for tentativa in range(1, 4):
+              try:
+                  req = urllib.request.Request(api, headers={"User-Agent": "OrionEmail-Build"})
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      dados = json.load(resp)
+                  versoes = [v for v in dados.get("results", [])
+                             if str(v.get("version", "")).startswith("153.")]
+                  if not versoes:
+                      sys.exit("ERRO: API do langpack sem versao 153")
+                  def chave(v):
+                      partes = []
+                      for x in str(v.get("version", "0")).replace("-", ".").split("."):
+                          partes.append((0, int(x), "") if x.isdigit() else (1, 0, x))
+                      return partes
+                  versoes.sort(key=chave, reverse=True)
+                  arquivo = versoes[0]["files"][0]
+                  url = arquivo["url"] if isinstance(arquivo, dict) else arquivo
+                  destino = os.path.join(ws, "langpack.xpi")
+                  req = urllib.request.Request(url, headers={"User-Agent": "OrionEmail-Build"})
+                  with urllib.request.urlopen(req, timeout=60) as resp, open(destino, "wb") as f:
+                      f.write(resp.read())
+                  z = zipfile.ZipFile(destino)
+                  m = json.loads(z.read("manifest.json"))
+                  gid = m.get("browser_specific_settings", {}).get("gecko", {}).get("id", "")
+                  if "pt-BR" not in gid or not str(m.get("version", "")).startswith("153"):
+                      sys.exit(f"ERRO langpack inesperado: id={gid} versao={m.get('version')}")
+                  print("langpack OK cedo:", versoes[0]["version"], gid, os.path.getsize(destino), "bytes")
+                  break
+              except SystemExit:
+                  raise
+              except Exception as e:
+                  ultimo = e
+                  print(f"tentativa {tentativa} do langpack falhou: {e}")
+          else:
+              sys.exit(f"ERRO: langpack nao baixou em 3 tentativas: {ultimo}")
+          PYEOF
+          echo "[validacao-cedo] insumos e langpack conferidos"
+
+      # A6: NSIS conferido/instalado cedo (antes só no empacotamento,
+      # depois de ~3h de compilação). Versão registrada no log; pin de
+      # versão do choco adiado (A7: nenhuma versão verificada ainda).
+      - name: Validacao cedo do NSIS (A6)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install nsis falhou cedo: $LASTEXITCODE" }
+          }
+          if (-not (Test-Path $makensis)) { throw 'NSIS nao instalou (validacao cedo)' }
+          Write-Host "makensis presente: $makensis"
+          & $makensis /VERSION
 
       - name: Mostrar máquina e liberar disco
+        timeout-minutes: 3
         shell: pwsh
         run: |
           Get-PSDrive -PSProvider FileSystem | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}},@{n='SizeGB';e={[math]::Round(($_.Used+$_.Free)/1GB,1)}}
@@ -65,29 +193,53 @@ jobs:
           Get-PSDrive -PSProvider FileSystem | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
 
       - name: Instalar MozillaBuild
+        timeout-minutes: 4
         shell: pwsh
         run: |
+          # A7 adiado: URL "Latest" sem versão/hash verificados; registrar
+          # o que instalou e conferir código de saída (antes nem isso).
           $url = 'https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe'
-          Invoke-WebRequest $url -OutFile "$env:TEMP\MozillaBuildSetup.exe"
+          Invoke-WebRequest $url -OutFile "$env:TEMP\MozillaBuildSetup.exe" -TimeoutSec 120
           # Instalador NSIS: /S silencioso, /D destino (sem aspas, por último)
-          Start-Process "$env:TEMP\MozillaBuildSetup.exe" -ArgumentList '/S','/D=C:\mozilla-build' -Wait
+          $p = Start-Process "$env:TEMP\MozillaBuildSetup.exe" -ArgumentList '/S','/D=C:\mozilla-build' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "MozillaBuildSetup saiu com codigo $($p.ExitCode)" }
           if (-not (Test-Path 'C:\mozilla-build\start-shell.bat')) { throw 'MozillaBuild nao instalou' }
           Get-ChildItem 'C:\mozilla-build' | Select-Object -ExpandProperty Name
 
       - name: Verificar Visual Studio, ATL, SDK, hg, rust
+        timeout-minutes: 3
         shell: pwsh
         run: |
+          # A6: ATL/ferramentas detectáveis cedo e falha FECHADA (antes:
+          # Write-Warning e a build quebrava horas depois).
+          $ErrorActionPreference = 'Stop'
           $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw 'vswhere ausente: Visual Studio nao detectado' }
           & $vswhere -latest -products * -property installationPath
-          & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.ATL -property installationPath
-          if ($LASTEXITCODE -ne 0) { Write-Warning 'Componente ATL nao confirmado pelo vswhere' }
-          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
-          hg --version; rustup --version; python --version; git --version
+          $comAtl = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.ATL -property installationPath
+          if (-not $comAtl) { throw 'Componente ATL nao encontrado pelo vswhere: parar cedo' }
+          Write-Host "VS com ATL: $comAtl"
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -ErrorAction SilentlyContinue
+          if (-not $sdk) { throw 'Windows SDK (Include) nao encontrado: parar cedo' }
+          $sdk | Select-Object -ExpandProperty Name
+          foreach ($ferramenta in @('hg','rustup','python','git','7z')) {
+            if (-not (Get-Command $ferramenta -ErrorAction SilentlyContinue)) { throw "Ferramenta ausente no runner: $ferramenta" }
+          }
+          hg --version; rustup --version; python --version; git --version; 7z | Select-Object -First 2
 
       - name: Baixar patches do Betterbird
+        id: patches
+        timeout-minutes: 3
         run: |
           mkdir -p /d/b && cd /d/b
+          # A7: pin do SHA da base adiado (nenhum SHA verificado como o
+          # bom); o SHA usado fica registrado no log, no artifact e nas
+          # notas da release, e entra na chave do cache (A10).
           git clone --depth 1 https://github.com/Betterbird/thunderbird-patches.git
+          SHA=$(git -C thunderbird-patches rev-parse HEAD)
+          echo "SHA dos patches Betterbird 153 usados: $SHA"
+          echo "$SHA" > /d/b/base-patches-sha.txt
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           cp thunderbird-patches/build/build.sh .
           grep -i rust thunderbird-patches/153/153.sh || true
           # No Windows o build.sh espera mercurial.ini na pasta de build
@@ -101,6 +253,7 @@ jobs:
           echo "HGRCPATH=D:\\b\\mercurial.ini" >> "$GITHUB_ENV"
 
       - name: Baixar fontes e aplicar patches (sem compilar)
+        timeout-minutes: 55
         env:
           # PATH do sistema preservado (hg/rustup/7z); MozillaBuild entra via export no run
           MOZILLABUILD: C:\mozilla-build
@@ -108,30 +261,55 @@ jobs:
           export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
           cd /d/b
-          which hg git python3 || true
+          echo "[apply] inicio $(date -u +%H:%M:%S) UTC; normal ~52 min, teto 55 (A1)"
+          command -v hg git python3
           yes Y | ./build.sh 153 apply 2>&1 | tee apply-orion.log
+          echo "[apply] fim $(date -u +%H:%M:%S) UTC"
           df -h /c /d || true
 
       - name: Aplicar identidade Orion (branding, icones)
+        timeout-minutes: 2
         run: |
           python3 "$GITHUB_WORKSPACE/scripts/aplicar-orion.py" /d/b/mozilla-esr153 "$GITHUB_WORKSPACE"
 
+      # A10: cache SÓ do toolchain (.mozbuild), chave EXATA com o SHA
+      # dos patches da base 153 + hash deste workflow; sem restore-keys
+      # (nada de chave frouxa entre versões). NUNCA obj/dist/staging.
+      # Fontes não são cacheadas (hg clone dentro do apply; cache de
+      # fontes arriscaria base velha). MozillaBuild não é cacheado: a
+      # URL é "Latest" sem versão, a chave mentiria. Primeira run com
+      # cache continua fria; o bootstrap roda mesmo com hit e valida.
+      - name: Cache do toolchain .mozbuild (A10, chave exata)
+        timeout-minutes: 3
+        uses: actions/cache@v4
+        with:
+          path: ~/.mozbuild
+          key: orion-mozbuild-win2022-153-${{ steps.patches.outputs.sha }}-${{ hashFiles('.github/workflows/build-cliente-windows.yml') }}
+
       - name: Preparar ferramentas (mach bootstrap) e Rust da base 153
+        timeout-minutes: 25
         env:
           MOZILLABUILD: C:\mozilla-build
         run: |
           export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
           set -o pipefail
           cd /d/b/mozilla-esr153
+          echo "[bootstrap] inicio $(date -u +%H:%M:%S) UTC; normal ~7 min, teto 35 (A1: passou disso, falha cedo com este log)"
+          ls "$HOME/.mozbuild" 2>/dev/null || echo "[bootstrap] sem cache .mozbuild restaurado (run fria)"
           ./mach --no-interactive bootstrap --application-choice "Firefox for Desktop" 2>&1 | tee ../bootstrap-orion.log
+          echo "[bootstrap] fim $(date -u +%H:%M:%S) UTC"
           . ../thunderbird-patches/153/153.sh
           echo "Rust indicado para a base 153: $RUST_VER"
-          rustup toolchain install "$RUST_VER" || true
-          rustup override set "$RUST_VER" || true
-          rustup target add x86_64-pc-windows-msvc || true
+          if [ -z "${RUST_VER:-}" ]; then echo "ERRO: RUST_VER vazio no 153.sh da base"; exit 1; fi
+          rustup toolchain install "$RUST_VER"
+          rustup override set "$RUST_VER"
+          rustup target add x86_64-pc-windows-msvc
+          rustc --version
+          rustc --version | grep -q "$RUST_VER" || { echo "ERRO: rustc nao e a versao $RUST_VER da base"; exit 1; }
           df -h /c /d || true
 
       - name: Compilar base 153 (Windows)
+        timeout-minutes: 201
         env:
           MOZILLABUILD: C:\mozilla-build
         run: |
@@ -146,6 +324,8 @@ jobs:
           # Ajustes para a máquina gratuita (4 vCPU, 16 GB RAM):
           sed -i '/--enable-tests/d' mozilla-esr153/mozconfig
           sed -i 's/MOZ_MAKE_FLAGS="-j16"/MOZ_MAKE_FLAGS="-j3"/' mozilla-esr153/mozconfig
+          grep -q 'MOZ_MAKE_FLAGS="-j3"' mozilla-esr153/mozconfig || { echo "ERRO: -j3 nao entrou no mozconfig (base mudou o -j?)"; exit 1; }
+          if grep -q -- '--enable-tests' mozilla-esr153/mozconfig; then echo "ERRO: --enable-tests continua no mozconfig"; exit 1; fi
           # CORRECAO build nº 5 (29/12/2026): apos ~3h29 o link da DLL
           # MAPI 32 bits (mozMapi32_x86.dll, lld-link -MACHINE:X86) falhou
           # com Error 1 sem mensagem no runner. Desativar o MAPI inteiro
@@ -175,7 +355,7 @@ jobs:
           echo "CRT encontrado: $CRT"
           if [ -n "$CRT" ]; then
             CRT_WIN=$(echo "$CRT" | sed 's|^/c/|/C/|; s|^/d/|/D/|')
-            sed -i "s|^export WIN32_REDIST_DIR=.*|export WIN32_REDIST_DIR=$CRT_WIN|" mozilla-esr153/mozconfig
+            sed -i "s|^export WIN32_REDIST_DIR=.*|export WIN32_REDIST_DIR=\"$CRT_WIN\"|" mozilla-esr153/mozconfig
           else
             echo "AVISO: CRT nao encontrado; removendo WIN32_REDIST_DIR fixo"
             sed -i '/^export WIN32_REDIST_DIR=/d' mozilla-esr153/mozconfig
@@ -188,14 +368,18 @@ jobs:
           ./mach configure 2>&1 | tee ../build-orion.log
           # Trava cedo (exec. 18): nome do programa tem que ser orion-email
           # no config gerado; senao falha em minutos, nao apos 3h de build.
-          grep -R -h "MOZ_PKG_APPNAME" obj-x86_64-pc-windows-msvc/config/autoconf.mk obj-x86_64-pc-windows-msvc/config.status 2>/dev/null | head -5 || true
-          grep -R -h "^MOZ_APP_NAME" obj-x86_64-pc-windows-msvc/config/autoconf.mk 2>/dev/null | head -2 || true
-          if grep -R -q "MOZ_PKG_APPNAME.*betterbird" obj-x86_64-pc-windows-msvc/config/autoconf.mk obj-x86_64-pc-windows-msvc/config.status 2>/dev/null; then echo "ERRO: MOZ_PKG_APPNAME ainda betterbird no config gerado"; exit 1; fi
-          grep -R -q "MOZ_PKG_APPNAME.*orion-email" obj-x86_64-pc-windows-msvc/config/autoconf.mk obj-x86_64-pc-windows-msvc/config.status 2>/dev/null || { echo "ERRO: MOZ_PKG_APPNAME=orion-email nao confirmado no config gerado"; exit 1; }
+          cp mozconfig ../mozconfig-final.txt
+          grep -h "MOZ_PKG_APPNAME" obj-x86_64-pc-windows-msvc/config/autoconf.mk 2>/dev/null | head -5 || true
+          grep -h "^MOZ_APP_NAME" obj-x86_64-pc-windows-msvc/config/autoconf.mk 2>/dev/null | head -2 || true
+          if grep -q "MOZ_PKG_APPNAME.*betterbird" obj-x86_64-pc-windows-msvc/config/autoconf.mk 2>/dev/null; then echo "ERRO: MOZ_PKG_APPNAME ainda betterbird no autoconf.mk"; exit 1; fi
+          grep -Eq "^MOZ_PKG_APPNAME[[:space:]]*=[[:space:]]*orion-email" obj-x86_64-pc-windows-msvc/config/autoconf.mk 2>/dev/null || { echo "ERRO: MOZ_PKG_APPNAME=orion-email nao confirmado no autoconf.mk"; exit 1; }
+          echo "[compilar] inicio $(date -u +%H:%M:%S) UTC; historico 162-201 min, teto da etapa 180 (A1)"
           ./mach build 2>&1 | tee -a ../build-orion.log
+          echo "[compilar] fim $(date -u +%H:%M:%S) UTC"
           df -h /c /d || true
 
       - name: Preparar distribuicao (pt-BR, Freya IA, Orion Nuvem, menu, atualizador)
+        timeout-minutes: 4
         run: |
           set -x
           BIN=/d/b/mozilla-esr153/obj-x86_64-pc-windows-msvc/dist/bin
@@ -207,18 +391,43 @@ jobs:
           # OneDrive, Dropbox, MEGA, pCloud e Proton Drive (pasta sincronizada
           # sem senha ou OAuth com o Client ID do usuario; docs/nuvem.md)
           (cd "$GITHUB_WORKSPACE/src-orion/nuvem/extensao" && 7z a -tzip "$BIN/distribution/extensions/orion-nuvem@orion-email.xpi" manifest.json background.js gerenciar.html gerenciar.js orion-64.png >/dev/null)
-          # Pacote de idioma pt-BR oficial da base 153 (interface em portugues)
+          # Pacote de idioma pt-BR oficial da base 153 (interface em
+          # portugues). A6: ja baixado e validado na validacao cedo;
+          # reutilizar. Fallback (arquivo sumiu) baixa com timeout/retry.
+          if [ -s "$GITHUB_WORKSPACE/langpack.xpi" ]; then
+            echo "Langpack reutilizado da validacao cedo (A6)"
+          else
           python3 - <<'PYEOF'
           import json, os, urllib.request
           api = "https://addons.thunderbird.net/api/v4/addons/addon/tb-langpack-pt-br/versions/?page_size=50"
-          dados = json.load(urllib.request.urlopen(api))
-          versoes = sorted([v for v in dados.get("results", []) if str(v.get("version","")).startswith("153.")], key=lambda v: [int(x) if x.isdigit() else x for x in str(v.get("version","0")).replace("-",".").split(".")], reverse=True)
-          if not versoes: raise SystemExit("sem langpack 153")
-          arquivo = versoes[0]["files"][0]
-          url = arquivo["url"] if isinstance(arquivo, dict) else arquivo
-          urllib.request.urlretrieve(url, os.path.join(os.environ["GITHUB_WORKSPACE"], "langpack.xpi"))
-          print("Langpack baixado:", versoes[0]["version"], url)
+          ultimo = None
+          for tentativa in range(1, 4):
+              try:
+                  req = urllib.request.Request(api, headers={"User-Agent": "OrionEmail-Build"})
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      dados = json.load(resp)
+                  versoes = [v for v in dados.get("results", []) if str(v.get("version","")).startswith("153.")]
+                  if not versoes: raise SystemExit("sem langpack 153")
+                  def chave(v):
+                      return [(0, int(x), "") if x.isdigit() else (1, 0, x)
+                              for x in str(v.get("version","0")).replace("-",".").split(".")]
+                  versoes.sort(key=chave, reverse=True)
+                  arquivo = versoes[0]["files"][0]
+                  url = arquivo["url"] if isinstance(arquivo, dict) else arquivo
+                  req = urllib.request.Request(url, headers={"User-Agent": "OrionEmail-Build"})
+                  with urllib.request.urlopen(req, timeout=60) as resp, open(os.path.join(os.environ["GITHUB_WORKSPACE"], "langpack.xpi"), "wb") as f:
+                      f.write(resp.read())
+                  print("Langpack baixado (fallback):", versoes[0]["version"], url)
+                  break
+              except SystemExit:
+                  raise
+              except Exception as e:
+                  ultimo = e
+                  print("tentativa", tentativa, "do langpack falhou:", e)
+          else:
+              raise SystemExit("ERRO: langpack nao baixou em 3 tentativas: %s" % ultimo)
           PYEOF
+          fi
           test -s "$GITHUB_WORKSPACE/langpack.xpi" || { echo "ERRO: langpack pt-BR nao baixou; interface sairia em ingles"; exit 1; }
           ID=$(python3 -c "import zipfile,json,os; z=zipfile.ZipFile(os.path.join(os.environ['GITHUB_WORKSPACE'],'langpack.xpi')); m=json.loads(z.read('manifest.json')); print(m['browser_specific_settings']['gecko']['id'])")
           cp "$GITHUB_WORKSPACE/langpack.xpi" "$BIN/distribution/extensions/$ID.xpi"
@@ -233,11 +442,13 @@ jobs:
           for item in z.infolist():
               data=z.read(item.filename)
               if item.filename.endswith(("brand.ftl","brand.properties")):
-                  data=data.replace(b"Betterbird",b"Orion Email").replace(b"Thunderbird",b"Orion Email")
+                  # B-P1: variante longa primeiro, senao "Mozilla Thunderbird"
+                  # viraria "Mozilla Orion Email" na tela Sobre.
+                  data=data.replace(b"Mozilla Thunderbird",b"Orion Email").replace(b"Mozilla Betterbird",b"Orion Email").replace(b"Betterbird",b"Orion Email").replace(b"Thunderbird",b"Orion Email")
               out.writestr(item,data)
           out.close(); z.close(); shutil.move(tmp,src); print("langpack validado",g.get("id"),m.get("version"))
           PYEOF
-          cp langpack.xpi "$BIN/distribution/extensions/$ID.xpi"
+          cp "$GITHUB_WORKSPACE/langpack.xpi" "$BIN/distribution/extensions/$ID.xpi"
           echo "Langpack pt-BR embutido e conferido: $ID"
           # Icone Orion dentro do programa (atalhos do instalador usam ele)
           cp "$GITHUB_WORKSPACE/assets/icones/orion.ico" "$BIN/orion-email.ico"
@@ -251,7 +462,7 @@ jobs:
           {"policies":{"DisplayMenuBar":"always","DisableAppUpdate":true,"DisableTelemetry":true,"DisableFirefoxStudies":true,"DontCheckDefaultBrowser":true,"Preferences":{"intl.locale.requested":{"Value":"pt-BR","Status":"locked"},"xpinstall.signatures.required":{"Value":false,"Status":"default"},"extensions.autoDisableScopes":{"Value":0,"Status":"default"},"datareporting.policy.dataSubmissionEnabled":{"Value":false,"Status":"default"},"toolkit.telemetry.enabled":{"Value":false,"Status":"default"},"app.shield.optoutstudies.enabled":{"Value":false,"Status":"default"},"mailnews.message_display.disable_remote_image":{"Value":true,"Status":"default"},"privacy.donottrackheader.enabled":{"Value":true,"Status":"default"},"mailnews.start_page.enabled":{"Value":false,"Status":"default"},"mail.compose.big_attachments.threshold_kb":{"Value":102400,"Status":"default"},"mail.compose.big_attachments.notify":{"Value":true,"Status":"default"},"mail.cloud_files.enabled":{"Value":true,"Status":"default"},"spellchecker.dictionary":{"Value":"pt-BR","Status":"default"},"mail.compose.attachment_reminder":{"Value":true,"Status":"default"},"mail.forward_message_mode":{"Value":2,"Status":"default"},"mail.inline_attachments":{"Value":true,"Status":"default"},"extensions.activeThemeID":{"Value":"thunderbird-compact-dark@mozilla.org","Status":"default"},"mail.biff.show_alert":{"Value":true,"Status":"default"},"mail.biff.show_tray_icon":{"Value":true,"Status":"default"},"mail.identity.default.request_return_receipt":{"Value":true,"Status":"default"},"mail.receipt.request_return_receipt_on":{"Value":true,"Status":"default"},"calendar.invitations.autorefresh.enabled":{"Value":true,"Status":"default"},"mailnews.mark_message_read.delay":{"Value":true,"Status":"default"},"mailnews.mark_message_read.delay.interval":{"Value":5,"Status":"default"},"mailnews.sendInBackground":{"Value":true,"Status":"default"},"mail.compose.autosave":{"Value":true,"Status":"default"},"mail.compose.autosaveinterval":{"Value":2,"Status":"default"},"mail.spellcheck.inline":{"Value":true,"Status":"default"}}}}
           JSON
           python3 -c "import json,sys; json.load(open(sys.argv[1])); print('policies.json valido')" "$BIN/distribution/policies.json"
-          printf '%s\n' "[Global]" "id=orion-email" "version=0.3.1" "about=Orion Email" "[Preferences]" 'intl.locale.requested="pt-BR"' > "$BIN/distribution/distribution.ini"
+          printf '%s\n' "[Global]" "id=orion-email" "version=0.3.2" "about=Orion Email" "[Preferences]" 'intl.locale.requested="pt-BR"' > "$BIN/distribution/distribution.ini"
           mkdir -p "$BIN/defaults/pref"
           printf '%s\n' 'pref("intl.locale.requested", "pt-BR");' 'pref("general.useragent.locale", "pt-BR");' 'pref("extensions.langpack.signatures.required", false);' 'pref("xpinstall.signatures.required", false);' > "$BIN/defaults/pref/orion-email.js"
           # Atualizador pelo GitHub Releases (remove antiga, nunca duas versoes)
@@ -260,24 +471,36 @@ jobs:
           cp "$GITHUB_WORKSPACE/scripts/interno/configurar-orion-nuvem.ps1" "$BIN/orion-interno/"
           cp "$GITHUB_WORKSPACE/scripts/orion-nuvem-host.ps1" "$BIN/orion-interno/"
           cp "$GITHUB_WORKSPACE/scripts/orion-nuvem-host.bat" "$BIN/orion-interno/"
-          echo "0.3.1" > "$BIN/orion-version.txt"; cp "$BIN/orion-version.txt" "$BIN/distribution/orion-version.txt"
+          echo "0.3.2" > "$BIN/orion-version.txt"; cp "$BIN/orion-version.txt" "$BIN/distribution/orion-version.txt"
           ls -la "$BIN/distribution" "$BIN/distribution/extensions"
 
+      # A5: sem continue-on-error e sem "reserva dist/bin" (impossível:
+      # dist/bin não tem omni.ja). mach package falhou = etapa falha na
+      # hora, com o log guardado no artifact de logs.
       - name: Empacotar com mach package (staging)
+        timeout-minutes: 6
         shell: bash
-        continue-on-error: true
         env:
           MOZILLABUILD: C:\mozilla-build
         run: |
           export PATH="/c/mozilla-build/msys2/usr/bin:/c/mozilla-build/python3:$PATH"
+          set -euo pipefail
           set -x
-          cd /d/b/mozilla-esr153 || exit 0
-          ./mach package || echo "mach package falhou; reserva dist/bin limpo"
-          echo "=== dist (topo) ==="; ls -la obj-x86_64-pc-windows-msvc/dist || true
+          cd /d/b/mozilla-esr153
+          echo "[mach-package] inicio $(date -u +%H:%M:%S) UTC; teto 8 min (A1)"
+          ./mach package 2>&1 | tee ../mach-package.log
+          echo "=== dist (topo) ==="; ls -la obj-x86_64-pc-windows-msvc/dist
           OMNI=$(find obj-x86_64-pc-windows-msvc/dist -name 'omni.ja' | grep -v '/dist/bin/' | head -n1 || true)
           echo "omni.ja do staging: $OMNI"
-          if [ -n "$OMNI" ]; then echo "D:/b/mozilla-esr153/$(dirname "$OMNI")" > /d/b/staging-orion.txt; cat /d/b/staging-orion.txt; ls "$(dirname "$OMNI")" | head -30; fi
-      - name: Empacotar (instalador Orion pt-BR obrigatorio; plano B portatil)
+          if [ -z "$OMNI" ]; then echo "ERRO: mach package nao gerou staging com omni.ja (ver mach-package.log)"; exit 1; fi
+          STAGE_DIR=$(dirname "$OMNI")
+          if [ ! -f "$STAGE_DIR/orion-email.exe" ]; then echo "ERRO: staging sem orion-email.exe: $STAGE_DIR"; exit 1; fi
+          echo "D:/b/mozilla-esr153/$STAGE_DIR" > /d/b/staging-orion.txt
+          cat /d/b/staging-orion.txt
+          ls "$STAGE_DIR" | head -30
+          echo "[mach-package] fim $(date -u +%H:%M:%S) UTC"
+      - name: Empacotar (instalador Orion pt-BR obrigatorio; portatil junto)
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -292,7 +515,9 @@ jobs:
           Write-Host "Executavel principal: $($exe.Name)"
                     New-Item -ItemType Directory -Force 'D:\b\saida' | Out-Null
           # NSIS (instalador proprio Orion, pt-BR, icone Orion)
-          # Staging do mach package se existir; senao dist/bin limpo (reserva)
+          # A5: staging do mach package e OBRIGATORIO; sem ele, falha
+          # fechada (dist/bin nao tem omni.ja, nao e reserva valida).
+          if (-not (Test-Path "D:\b\staging-orion.txt")) { throw "staging-orion.txt ausente: mach package nao gerou staging - nao publicar" }
           $binFinal = $bin
           if (Test-Path "D:\b\staging-orion.txt") {
             $stage = (Get-Content "D:\b\staging-orion.txt" -Raw).Trim() -replace "/", "\"
@@ -320,8 +545,9 @@ jobs:
           Get-ChildItem $binFinal -Filter "*.bat" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Atualizar|Configurar" } | Remove-Item -Force
           $redist = $env:WIN32_REDIST_DIR
           if (-not $redist -or -not (Test-Path $redist)) { $redist = (Get-ChildItem "C:/Program Files/Microsoft Visual Studio" -Recurse -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "Redist\\MSVC\\[^\\]+\\x64\\" } | Sort-Object FullName | Select-Object -Last 1).FullName }
-          if ($redist -and (Test-Path $redist)) { Copy-Item -Force (Join-Path $redist "*.dll") $binFinal -ErrorAction SilentlyContinue }
-          foreach ($dll in @("vcruntime140.dll","msvcp140.dll")) { if (-not (Test-Path (Join-Path $binFinal $dll))) { Write-Warning "$dll nao encontrada (WIN32_REDIST_DIR=$redist)" } }
+          if (-not $redist -or -not (Test-Path $redist)) { throw "CRT (Microsoft.VC*.CRT x64) nao encontrado para empacotar - nao publicar" }
+          Copy-Item -Force (Join-Path $redist "*.dll") $binFinal
+          foreach ($dll in @("vcruntime140.dll","msvcp140.dll")) { if (-not (Test-Path (Join-Path $binFinal $dll))) { throw "$dll ausente no pacote final (redist=$redist) - nao publicar" } }
           $deps = Join-Path $binFinal "dependentlibs.list"
           if (Test-Path $deps) { foreach ($d in Get-Content $deps) { if ($d.Trim() -and -not (Test-Path (Join-Path $binFinal $d.Trim()))) { throw "DLL de dependentlibs.list ausente: $d" } } }
           Set-Content -Path "D:\b\orion-bin.txt" -Value $binFinal
@@ -340,82 +566,184 @@ jobs:
           $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           if (-not (Test-Path $makensis)) { throw 'NSIS nao instalou' }
           Push-Location "$env:GITHUB_WORKSPACE\installer"
-          & $makensis "/DBIN=$BIN" "/DEXE=orion-email.exe" "/DVERSAO=0.3.1" orion-email.nsi
+          & $makensis "/DBIN=$BIN" "/DEXE=orion-email.exe" "/DVERSAO=0.3.2" orion-email.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis falhou: $LASTEXITCODE" }
           Pop-Location
-          Copy-Item "$env:GITHUB_WORKSPACE\installer\Orion-Email-0.3.1-instalador.exe" 'D:\b\saida\' -Force
+          Copy-Item "$env:GITHUB_WORKSPACE\installer\Orion-Email-0.3.2-instalador.exe" 'D:\b\saida\' -Force
           # Portatil (plano B)
           Compress-Archive -Path "$BIN\*" -DestinationPath 'D:\b\saida\orion-email-windows-portatil.zip' -Force
           Get-ChildItem 'D:\b\saida' | Format-Table Name,Length
-          $inst = Get-Item 'D:\b\saida\Orion-Email-0.3.1-instalador.exe'
+          $inst = Get-Item 'D:\b\saida\Orion-Email-0.3.2-instalador.exe'
           if ($inst.Length -lt 10MB) { throw 'Instalador pequeno demais; algo faltou' }
           Write-Host "Instalador Orion pronto: $($inst.Length) bytes"
+          # Inventario do pacote final + versoes/base (A7): vai no
+          # artifact de logs e nas notas da release draft.
+          Get-ChildItem -Recurse -File $binFinal | ForEach-Object { $_.FullName.Substring($binFinal.Length + 1) } | Sort-Object | Set-Content 'D:\b\inventario-pacote.txt'
+          $shaBase = (Get-Content 'D:\b\base-patches-sha.txt' -Raw -ErrorAction SilentlyContinue).Trim()
+          $versaoNsis = (& $makensis /VERSION | Select-Object -First 1)
+          @("Orion Email 0.3.2 (Windows)", "commit Orion: $env:GITHUB_SHA", "SHA patches Betterbird 153: $shaBase", "NSIS: $versaoNsis", "instalador bytes: $($inst.Length)") | Set-Content 'D:\b\saida\versoes-e-base.txt'
+          Get-Content 'D:\b\saida\versoes-e-base.txt'
 
-      - name: Teste de fumaca (obrigatorio antes de publicar)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $bin = (Get-Content "D:\b\orion-bin.txt" -Raw).Trim()
-          $exe = Join-Path $bin "orion-email.exe"
-          if (-not (Test-Path $exe)) { throw "orion-email.exe ausente no teste de fumaca" }
-          $perfil = Join-Path $env:RUNNER_TEMP "perfil-orion-fumaca"
-          New-Item -ItemType Directory -Force $perfil | Out-Null
-          $log = Join-Path $env:RUNNER_TEMP "orion-fumaca.log"
-          $antes = @(Get-ChildItem "$env:APPDATA\Mozilla\Firefox\Crash Reports" -Recurse -ErrorAction SilentlyContinue).Count
-          $proc = Start-Process -FilePath $exe -ArgumentList "-profile",$perfil,"-no-remote" -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-          Start-Sleep -Seconds 25
-          Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
-          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $tela.Width,$tela.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($tela.Location,[System.Drawing.Point]::Empty,$tela.Size)
-          $shot = Join-Path $env:RUNNER_TEMP "orion-primeira-tela.png"; $bmp.Save($shot)
-          Copy-Item $shot (Join-Path $env:GITHUB_WORKSPACE "orion-primeira-tela.png") -Force
-          Copy-Item $log (Join-Path $env:GITHUB_WORKSPACE "orion-fumaca.log") -Force -ErrorAction SilentlyContinue
-          $vivo = Get-Process -Name "orion-email" -ErrorAction SilentlyContinue
-          if (-not $vivo) { throw "Orion Email morreu no teste de fumaca. Log: $(Get-Content $log -Raw -ErrorAction SilentlyContinue)" }
-          $titulos = ($vivo | ForEach-Object { $_.MainWindowTitle }) -join " | "
-          Write-Host "Janela: $titulos"
-          if ($titulos -match "Betterbird|Thunderbird|Welcome") { throw "Tela inicial errada (Betterbird/ingles): $titulos" }
-          $ext = Join-Path $perfil "extensions.json"
-          $txt = if (Test-Path $ext) { Get-Content $ext -Raw } else { "" }
-          foreach ($id in @("freya-ia@orion-email","orion-nuvem@orion-email","langpack-pt-BR")) { if ($txt -notmatch [regex]::Escape($id)) { Write-Warning "Nao confirmado no perfil: $id" } }
-          if ($txt -match "freya-ia@orion-email" -and $txt -notmatch "langpack-pt-BR") { throw "Langpack pt-BR nao carregou no perfil de fumaca" }
-          Stop-Process -Name "orion-email" -Force -ErrorAction SilentlyContinue
-          Write-Host "Teste de fumaca OK"
-      - name: Guardar screenshot e log da fumaca
+      # A2: pacote vira artifact LOGO apos empacotar, antes da fumaca e
+      # da publicacao: se algo falhar depois, instalador+portatil ja
+      # estao guardados para inspecionar/republicar sem recompilar.
+      - name: Guardar pacote Windows (antes da fumaca)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: orion-fumaca
-          path: |
-            orion-primeira-tela.png
-            orion-fumaca.log
-          if-no-files-found: ignore
-      - name: Publicar release com download direto
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $tag = '${{ inputs.tag }}'
-          $notas = @"
-          Orion Email 0.3.1 para Windows: instalador Orion em portugues com icone Orion, interface pt-BR, menu Ferramentas visivel, Freya IA integrada para pesquisar e responder dentro do Orion (Ollama local ou API), resumo do dia, traduzir email, busca rapida, lembrete de responder, agendar envio, modelos prontos, assinatura bonita, aviso de email importante, regras automaticas, modo foco, tema escuro, importar contas, backup com lembrete semanal, senha de abertura, calendario e contatos juntos, varias contas numa caixa so, Orion Nuvem para anexos acima de 100 MB (Drive, OneDrive, Dropbox, MEGA, pCloud, Proton), sem telemetria, imagens remotas bloqueadas e atualizacao pelo GitHub removendo a antiga (contas preservadas).
-          Baixe Orion-Email-0.3.1-instalador.exe e instale. Sem assinatura digital: o Windows pode pedir confirmacao em Mais informacoes > Executar assim mesmo.
-          "@
-          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --title "Orion Email 0.3.1 (Windows)" --notes $notas
-          }
-          gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber D:\b\saida\Orion-Email-0.3.1-instalador.exe D:\b\saida\orion-email-windows-portatil.zip
-
-      - name: Guardar pacote Windows
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
           name: orion-email-windows
           path: D:\b\saida\*
-          if-no-files-found: warn
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
 
+      # A3: a fumaca INSTALA o NSIS de verdade (silencioso, pasta com
+      # espaco), confere registro (vista 64), atalhos, host e arquivos
+      # internos, abre o exe INSTALADO (nao o do staging) e desinstala.
+      # Clique real nos botoes internos nao e exercitado: automacao de
+      # UI no runner e fragil; em troca, os scripts internos sao
+      # parseados pelo PowerShell (erro de sintaxe = falha) e a
+      # presenca/registro do que eles precisam e conferida.
+      - name: Teste de fumaca (instala o NSIS; obrigatorio antes de publicar)
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $instalador = 'D:\b\saida\Orion-Email-0.3.2-instalador.exe'
+          if (-not (Test-Path $instalador)) { throw "Instalador ausente na fumaca: $instalador" }
+          $pastaTeste = 'D:\Orion Email Teste'
+          $exeInstalado = Join-Path $pastaTeste 'orion-email.exe'
+          $perfil = Join-Path $env:RUNNER_TEMP "perfil-orion-fumaca"
+          New-Item -ItemType Directory -Force $perfil | Out-Null
+          $log = Join-Path $env:RUNNER_TEMP "orion-fumaca.log"
+          try {
+            # Instalar silencioso em pasta COM ESPACO (/D por ultimo, sem aspas)
+            $p = Start-Process -FilePath $instalador -ArgumentList '/S /D=D:\Orion Email Teste' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Instalador silencioso saiu com codigo $($p.ExitCode)" }
+            if (-not (Test-Path $exeInstalado)) { throw "orion-email.exe nao instalado em $pastaTeste" }
+            foreach ($ruim in @("betterbird.exe","thunderbird.exe")) {
+              if (Test-Path (Join-Path $pastaTeste $ruim)) { throw "$ruim presente na pasta instalada" }
+            }
+            # Registro na vista 64 bits: PastaInstalacao, Versao, desinstalador, host
+            $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+            $chaveOrion = $hklm64.OpenSubKey('Software\Orion Email')
+            if (-not $chaveOrion) { throw "Registro HKLM\Software\Orion Email ausente (vista 64)" }
+            $pastaReg = $chaveOrion.GetValue('PastaInstalacao')
+            $versaoReg = $chaveOrion.GetValue('Versao')
+            Write-Host "Registro PastaInstalacao=$pastaReg Versao=$versaoReg"
+            if ($pastaReg -ne $pastaTeste) { throw "PastaInstalacao inesperada: $pastaReg (esperado $pastaTeste)" }
+            if ($versaoReg -ne '0.3.2') { throw "Versao no registro inesperada: $versaoReg" }
+            $chaveDesinst = $hklm64.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\Orion Email')
+            if (-not $chaveDesinst) { throw "Chave de desinstalacao ausente no registro" }
+            if ($chaveDesinst.GetValue('DisplayVersion') -ne '0.3.2') { throw "DisplayVersion inesperada: $($chaveDesinst.GetValue('DisplayVersion'))" }
+            $chaveHost = $hklm64.OpenSubKey('Software\Mozilla\NativeMessagingHosts\orion_nuvem')
+            if (-not $chaveHost) { throw "Host orion_nuvem nao registrado (NativeMessagingHosts)" }
+            $hostJson = $chaveHost.GetValue('')
+            Write-Host "Host orion_nuvem registrado: $hostJson"
+            if ($hostJson -notlike "$pastaTeste*") { throw "Host orion_nuvem aponta para fora da instalacao: $hostJson" }
+            if (-not (Test-Path $hostJson)) { Write-Host "AVISO: arquivo do host ainda nao existe: $hostJson" }
+            # Arquivos internos dos botoes + parse dos scripts
+            foreach ($arq in @('orion-interno\atualizar-orion-email.ps1','orion-interno\configurar-orion-nuvem.ps1','orion-interno\orion-nuvem-host.ps1','orion-interno\orion-nuvem-host.bat','orion-email.ico','Desinstalar Orion Email.exe')) {
+              if (-not (Test-Path (Join-Path $pastaTeste $arq))) { throw "Arquivo ausente na instalacao: $arq" }
+            }
+            foreach ($arq in @('orion-interno\atualizar-orion-email.ps1','orion-interno\configurar-orion-nuvem.ps1','orion-interno\orion-nuvem-host.ps1')) {
+              $tokens = $null; $erros = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $pastaTeste $arq), [ref]$tokens, [ref]$erros)
+              if ($erros -and $erros.Count -gt 0) { throw "Script interno com erro de sintaxe: $arq - $($erros[0].Message)" }
+            }
+            Write-Host "Scripts internos presentes e parseaveis."
+            # Atalhos: existem e apontam para o exe instalado (nunca ajudante)
+            $ws = New-Object -ComObject WScript.Shell
+            $atalhos = @(
+              'C:\Users\Public\Desktop\Orion Email.lnk',
+              (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Orion Email.lnk'),
+              'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Orion Email\Orion Email.lnk'
+            )
+            $achados = @($atalhos | Where-Object { Test-Path $_ })
+            if ($achados.Count -eq 0) { throw "Nenhum atalho Orion Email encontrado (desktop/menu iniciar)" }
+            foreach ($atalho in $achados) {
+              $alvo = $ws.CreateShortcut($atalho).TargetPath
+              Write-Host "Atalho $atalho -> $alvo"
+              if ($alvo -ne $exeInstalado) { throw "Atalho aponta para o lugar errado: $atalho -> $alvo" }
+            }
+            # Abrir o exe INSTALADO, perfil limpo
+            $proc = Start-Process -FilePath $exeInstalado -ArgumentList "-profile",('"' + $perfil + '"'),"-no-remote" -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+            Start-Sleep -Seconds 25
+            foreach ($tentativa in 1..20) {
+              $vivo = Get-Process -Name "orion-email" -ErrorAction SilentlyContinue
+              if ($vivo -and (($vivo | ForEach-Object { $_.MainWindowTitle }) -join "").Trim()) { break }
+              Start-Sleep -Seconds 1
+            }
+            Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
+            $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $tela.Width,$tela.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($tela.Location,[System.Drawing.Point]::Empty,$tela.Size)
+            $shot = Join-Path $env:RUNNER_TEMP "orion-primeira-tela.png"; $bmp.Save($shot)
+            if (-not (Test-Path $shot) -or (Get-Item $shot).Length -lt 10KB) { throw "Screenshot da primeira tela nao foi gerado (ou vazio): sem foto, nao publica" }
+            Copy-Item $shot (Join-Path $env:GITHUB_WORKSPACE "orion-primeira-tela.png") -Force
+            Copy-Item $log (Join-Path $env:GITHUB_WORKSPACE "orion-fumaca.log") -Force -ErrorAction SilentlyContinue
+            $vivo = Get-Process -Name "orion-email" -ErrorAction SilentlyContinue
+            if (-not $vivo) { throw "Orion Email instalado morreu no teste de fumaca. Log: $(Get-Content $log -Raw -ErrorAction SilentlyContinue)" }
+            $caminhos = @($vivo | ForEach-Object { $_.Path })
+            Write-Host "Processo rodando de: $($caminhos -join ' | ')"
+            if ($caminhos -notcontains $exeInstalado) { throw "Processo nao veio do exe instalado ($exeInstalado)" }
+            $titulos = ($vivo | ForEach-Object { $_.MainWindowTitle }) -join " | "
+            Write-Host "Janela: $titulos"
+            if (-not $titulos.Trim()) { throw "Janela principal sem titulo apos 25s: tela inicial nao confirmada, nao publicar" }
+            if ($titulos -match "Betterbird|Thunderbird|Welcome") { throw "Tela inicial errada (Betterbird/ingles): $titulos" }
+            # Freya, Nuvem e langpack pt-BR TEM que estar no perfil.
+            $ext = Join-Path $perfil "extensions.json"
+            $faltando = @("freya-ia@orion-email","orion-nuvem@orion-email","langpack-pt-BR")
+            foreach ($tentativa in 1..15) {
+              if (Test-Path $ext) {
+                $txt = Get-Content $ext -Raw
+                $faltando = @(@("freya-ia@orion-email","orion-nuvem@orion-email","langpack-pt-BR") | Where-Object { $txt -notmatch [regex]::Escape($_) })
+                if ($faltando.Count -eq 0) { break }
+              }
+              Start-Sleep -Seconds 2
+            }
+            if (-not (Test-Path $ext)) { throw "extensions.json ausente no perfil de fumaca: extensoes nao carregaram, nao publicar" }
+            if ($faltando.Count -gt 0) { throw "Nao carregou no perfil de fumaca: $($faltando -join ', ') - nao publicar" }
+            Write-Host "Freya, Orion Nuvem e langpack pt-BR confirmados no perfil."
+            Write-Host "Teste de fumaca (instalado) OK"
+          } finally {
+            Stop-Process -Name "orion-email" -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            $desinstalador = Join-Path $pastaTeste 'Desinstalar Orion Email.exe'
+            if (Test-Path $desinstalador) {
+              Start-Process -FilePath $desinstalador -ArgumentList '/S' -Wait -ErrorAction SilentlyContinue
+              foreach ($tentativa in 1..30) {
+                if (-not (Test-Path $exeInstalado)) { break }
+                Start-Sleep -Seconds 1
+              }
+              if (Test-Path $exeInstalado) { Write-Host "AVISO: desinstalador nao removeu $exeInstalado (runner descartavel)" }
+              else { Write-Host "Desinstalacao da fumaca OK" }
+            }
+          }
+      - name: Guardar screenshot da fumaca (obrigatorio)
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: orion-fumaca
+          path: orion-primeira-tela.png
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - name: Guardar log da fumaca
+        if: always()
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: orion-fumaca-log
+          path: orion-fumaca.log
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
       - name: Guardar logs
         if: always()
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: log-compilacao-orion-windows
@@ -423,4 +751,87 @@ jobs:
             D:\b\apply-orion.log
             D:\b\bootstrap-orion.log
             D:\b\build-orion.log
+            D:\b\mach-package.log
+            D:\b\mozconfig-final.txt
+            D:\b\inventario-pacote.txt
+            D:\b\base-patches-sha.txt
           if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+
+  # A4+A8: job separado, unico com contents: write, sem rodar codigo de
+  # terceiro. Cria a release como DRAFT com --target no commit exato do
+  # binario: o atualizador interno busca releases/latest, entao ninguem
+  # recebe a 0.3.2 ate um humano inspecionar o screenshot (artifact
+  # orion-fumaca) e publicar o draft (botao Publish ou
+  # gh release edit <tag> --draft=false).
+  publicar-release:
+    needs: build-windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 20  # soma das etapas = 15 < 20
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar pacote guardado antes da fumaca
+        timeout-minutes: 5
+        uses: actions/download-artifact@v4
+        with:
+          name: orion-email-windows
+          path: pacote
+      - name: Baixar screenshot da fumaca
+        timeout-minutes: 2
+        uses: actions/download-artifact@v4
+        with:
+          name: orion-fumaca
+          path: fumaca
+      - name: Criar release DRAFT aguardando inspecao do screenshot
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Tag validada (nunca interpolada direto no script)
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$'; then
+            echo "::error::Tag invalida: $TAG"
+            exit 1
+          fi
+          # Nunca publicar no escuro: sem screenshot, para aqui.
+          SHOT="fumaca/orion-primeira-tela.png"
+          if [ ! -f "$SHOT" ] || [ "$(stat -c%s "$SHOT")" -lt 10240 ]; then
+            echo "::error::Screenshot da fumaca ausente/vazio: publicacao bloqueada"
+            exit 1
+          fi
+          INST="pacote/Orion-Email-0.3.2-instalador.exe"
+          ZIP="pacote/orion-email-windows-portatil.zip"
+          for f in "$INST" "$ZIP"; do
+            if [ ! -s "$f" ]; then echo "::error::Asset ausente no artifact: $f"; exit 1; fi
+          done
+          (cd pacote && sha256sum Orion-Email-0.3.2-instalador.exe orion-email-windows-portatil.zip > SHA256SUMS.txt)
+          cat pacote/SHA256SUMS.txt
+          {
+            echo "AGUARDANDO INSPECAO DO SCREENSHOT: esta release nasceu como rascunho (draft) e NAO e oferecida pelo atualizador interno ate um humano conferir a primeira tela (artifact orion-fumaca desta execucao) e publicar o rascunho."
+            echo ""
+            echo "Orion Email 0.3.2 para Windows: botoes internos corrigidos (Atualizar funciona em pasta com espaco e nao reinstala a mesma versao; Configurar a nuvem detecta as pastas sozinho, sem digitar caminho), teste de abertura instalando o instalador antes de publicar. Mantem a base: instalador Orion em portugues com icone Orion, interface pt-BR, menu Ferramentas visivel, Freya IA integrada, Orion Nuvem para anexos acima de 100 MB (Drive, OneDrive, Dropbox, MEGA, pCloud, Proton), sem telemetria, imagens remotas bloqueadas e atualizacao pelo GitHub removendo a antiga (contas preservadas)."
+            echo ""
+            echo "Baixe Orion-Email-0.3.2-instalador.exe e instale. Sem assinatura digital: o Windows pode pedir confirmacao em Mais informacoes > Executar assim mesmo."
+            echo ""
+            echo "Commit do binario: $GITHUB_SHA"
+            if [ -f pacote/versoes-e-base.txt ]; then echo ""; cat pacote/versoes-e-base.txt; fi
+            echo ""
+            echo "SHA-256:"; cat pacote/SHA256SUMS.txt
+          } > notas-release.md
+          if gh release view "$TAG" --json isDraft --jq .isDraft > /tmp/isdraft.txt 2>/dev/null; then
+            if [ "$(cat /tmp/isdraft.txt)" != "true" ]; then
+              echo "::error::Release $TAG ja existe e esta PUBLICADA: nao republicar por cima"
+              exit 1
+            fi
+            echo "Release $TAG ja existe como draft: atualizando notas e assets, continua draft."
+            gh release edit "$TAG" --title "Orion Email 0.3.2 (Windows)" --notes-file notas-release.md
+            gh release upload "$TAG" --clobber "$INST" "$ZIP" pacote/SHA256SUMS.txt
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Orion Email 0.3.2 (Windows)" --notes-file notas-release.md "$INST" "$ZIP" pacote/SHA256SUMS.txt
+          fi
+          echo "Draft criado/atualizado: $TAG (commit $GITHUB_SHA). Publicar so apos inspecionar o screenshot."

@@ -5,17 +5,23 @@
 // 1) "pasta"  — pasta sincronizada do servico (Google Drive, OneDrive,
 //    Dropbox, MEGA, pCloud, Proton Drive), SEM senha: a extensao manda o
 //    arquivo, em pedacos, para o ajudante local "orion_nuvem" (native
-//    messaging, instalado pelo "Configurar Orion Nuvem.bat" da pasta do
-//    programa), que grava em "Orion Email - Anexos" dentro da pasta
+//    messaging, configurado pelo botao "Configurar a nuvem de anexos"
+//    no painel da Freya), que grava em "Orion Email - Anexos" dentro da pasta
 //    sincronizada. O aplicativo do servico sobe o arquivo sozinho.
 //    IMPORTANTE (honesto): pasta sincronizada nao gera link publico sozinha;
 //    o link que vai na mensagem e o que voce colar na configuracao
-//    ("link da pasta compartilhada") ou, se deixar vazio, um aviso com o
-//    nome do arquivo. Para link automatico por arquivo, use o modo OAuth.
+//    ("link da pasta compartilhada"). Sem esse link, o envio e BLOQUEADO
+//    com aviso claro antes de subir qualquer coisa (C-P1): nunca vai link
+//    morto no email. E o caminho do anexo grande de verdade.
 // 2) "oauth"  — Google Drive, OneDrive ou Dropbox pela API oficial, com o
-//    SEU Client ID (gratis, passo a passo em docs/nuvem.md). Sobe o arquivo,
-//    cria link de leitura e devolve o link de verdade. Nenhuma senha passa
-//    pelo Orion: o login e na pagina oficial do servico.
+//    SEU Client ID (gratis; o endereco de retorno para cadastrar aparece na
+//    tela de gerenciamento). Sobe o arquivo, cria link de leitura e devolve
+//    o link de verdade. Nenhuma senha passa pelo Orion: o login e na pagina
+//    oficial do servico. LIMITE HONESTO (C-F2): o envio simples da API do
+//    Drive/OneDrive so aceita arquivo pequeno (ate ~4 MB com margem); o
+//    Dropbox aceita ate 150 MB. Acima disso o Orion avisa ANTES de tentar
+//    (sem pedir login) e manda usar a pasta sincronizada, que nao tem esse
+//    limite. Upload resumivel/em pedacos fica para versao futura testada.
 // MEGA, pCloud e Proton Drive nao oferecem API publica simples de upload
 // para terceiros: neles o caminho e o modo pasta sincronizada.
 
@@ -45,18 +51,66 @@ function base64DeBuffer(buffer) {
   return btoa(bin);
 }
 
-async function enviarParaPasta(cfg, fileInfo, arquivo) {
-  if (!cfg.pasta) {
-    throw new Error("Orion Nuvem: informe a pasta sincronizada na configuracao " +
-      "(Configuracoes > Composicao > Anexos > Orion Nuvem) ou rode o " +
-      "'Configurar Orion Nuvem.bat' na pasta do programa.");
+const SERVICO_POR_NOME = {
+  "Google Drive": "drive", "OneDrive": "onedrive", "Dropbox": "dropbox",
+  "MEGA": "mega", "pCloud": "pcloud", "Proton Drive": "proton",
+};
+
+// F2: a pasta detectada pelo botao "Configurar a nuvem" fica gravada pelo
+// ajudante local; a extensao pergunta a ele em vez de pedir caminho digitado.
+async function pastaDetectada(cfg) {
+  let r;
+  try {
+    r = await messenger.runtime.sendNativeMessage("orion_nuvem", { tipo: "pastas-detectadas" });
+  } catch (e) {
+    throw new Error("Orion Nuvem: ajudante local nao respondeu. Abra o painel " +
+      "da Freya e clique em 'Configurar a nuvem de anexos'.");
   }
+  const pastas = (r && Array.isArray(r.pastas)) ? r.pastas.filter(p => p && p.caminho) : [];
+  if (!r || !r.ok || pastas.length === 0) {
+    throw new Error("Orion Nuvem ainda nao configurado: abra o painel da Freya " +
+      "e clique em 'Configurar a nuvem de anexos'.");
+  }
+  const doServico = pastas.filter(p => SERVICO_POR_NOME[p.nome] === cfg.servico);
+  const escolhida = doServico.length === 1 ? doServico[0]
+    : (pastas.length === 1 ? pastas[0] : null);
+  if (!escolhida) {
+    throw new Error("Orion Nuvem: achei mais de uma pasta sincronizada (" +
+      pastas.map(p => p.nome).join(", ") + "). Escolha com um clique em " +
+      "Configuracoes > Composicao > Anexos > Orion Nuvem.");
+  }
+  // Guarda a escolha para nao perguntar de novo a cada anexo.
+  try {
+    const tudo = await messenger.storage.local.get("contas");
+    const contas = (tudo && tudo.contas) || {};
+    contas.padrao = Object.assign({}, contas.padrao || {}, cfg,
+      { pasta: escolhida.caminho, servico: SERVICO_POR_NOME[escolhida.nome] || cfg.servico });
+    await messenger.storage.local.set({ contas });
+  } catch (e) { /* sem guardar, o envio continua com a pasta detectada */ }
+  return escolhida.caminho;
+}
+
+function linkPastaValido(link) {
+  return typeof link === "string" && /^https:\/\/\S+$/.test(link.trim());
+}
+
+async function enviarParaPasta(cfg, fileInfo, arquivo) {
+  // C-P1: sem link compartilhado valido, bloqueia ANTES de subir o arquivo.
+  // O Filelink mostra este erro e o anexo nao vira link morto no email.
+  if (!linkPastaValido(cfg.linkPasta)) {
+    throw new Error("Orion Nuvem: falta o link da pasta compartilhada, " +
+      "entao o anexo NAO foi enviado (para nao ir link que nao abre no " +
+      "email). Compartilhe a pasta 'Orion Email - Anexos' no site do " +
+      "servico como 'qualquer pessoa com o link pode ver', cole o link em " +
+      "Configuracoes > Composicao > Anexos > Orion Nuvem e tente de novo.");
+  }
+  if (!cfg.pasta) cfg = Object.assign({}, cfg, { pasta: await pastaDetectada(cfg) });
   let porta;
   try {
     porta = messenger.runtime.connectNative("orion_nuvem");
   } catch (e) {
-    throw new Error("Orion Nuvem: ajudante local nao instalado. Rode o " +
-      "'Configurar Orion Nuvem.bat' na pasta do Orion Email e tente de novo.");
+    throw new Error("Orion Nuvem: ajudante local nao instalado. Abra o painel " +
+      "da Freya, clique em 'Configurar a nuvem de anexos' e tente de novo.");
   }
   const dados = await arquivo.arrayBuffer();
   const PEDACO = 512 * 1024; // mensagens nativas tem limite; vai em pedacos
@@ -74,10 +128,12 @@ async function enviarParaPasta(cfg, fileInfo, arquivo) {
         const erro = messenger.runtime.lastError;
         reject(new Error("Orion Nuvem: ajudante local nao respondeu" +
           (erro ? " (" + erro.message + ")" : "") +
-          ". Rode o 'Configurar Orion Nuvem.bat' na pasta do programa."));
+          ". Abra o painel da Freya e clique em 'Configurar a nuvem de anexos'."));
       }
     });
-    porta.postMessage({ tipo: "inicio", pasta: cfg.pasta, nome: fileInfo.name, total });
+    // total + bytes: o ajudante confere os dois antes de dizer "pronto" (C-P6).
+    porta.postMessage({ tipo: "inicio", pasta: cfg.pasta, nome: fileInfo.name,
+      total, bytes: dados.byteLength });
     for (let i = 0; i < total; i++) {
       porta.postMessage({
         tipo: "pedaco", indice: i,
@@ -89,9 +145,8 @@ async function enviarParaPasta(cfg, fileInfo, arquivo) {
   try { porta.disconnect(); } catch (e) { /* ja fechou */ }
   const servico = (SERVICOS[cfg.servico] || {}).nome || "nuvem";
   return {
-    // Sem link publico automatico no modo pasta: usa o link da pasta
-    // compartilhada que o usuario colou; senao, aviso claro (nunca link falso).
-    url: cfg.linkPasta || ("about:orion-nuvem-" + encodeURIComponent(fileInfo.name)),
+    // Link conferido no inicio de enviarParaPasta (C-P1): aqui ele existe.
+    url: cfg.linkPasta.trim(),
     templateInfo: {
       service_name: "Orion Nuvem (" + servico + ")",
       download_expiry_date: null,
@@ -111,7 +166,7 @@ const OAUTH = {
   },
   onedrive: {
     urlAuth: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-    escopo: "Files.ReadWrite offline_access",
+    escopo: "Files.ReadWrite",
     extra: "&response_mode=fragment",
   },
   dropbox: {
@@ -126,7 +181,9 @@ async function tokenOAuth(cfg) {
   if (!cfg.clientId) {
     throw new Error("Orion Nuvem: falta o seu Client ID do " +
       ((SERVICOS[cfg.servico] || {}).nome || "servico") +
-      ". Passo a passo gratis em docs/nuvem.md, ou use o modo pasta sincronizada (sem senha).");
+      ". Abra Configuracoes > Composicao > Anexos > Orion Nuvem: la esta o " +
+      "endereco de retorno para cadastrar no servico e o campo do Client ID. " +
+      "Ou use o modo pasta sincronizada (sem senha, recomendado para anexo grande).");
   }
   const def = OAUTH[cfg.servico];
   if (!def) throw new Error("Orion Nuvem: este servico nao tem modo OAuth; use pasta sincronizada.");
@@ -140,7 +197,7 @@ async function tokenOAuth(cfg) {
   const trecho = (resposta.split("#")[1] || resposta.split("?")[1] || "");
   const params = new URLSearchParams(trecho);
   const token = params.get("access_token");
-  if (!token) throw new Error("Orion Nuvem: o servico nao devolveu o acesso. Confira o Client ID e o endereco de retorno cadastrado.");
+  if (!token) throw new Error("Orion Nuvem: o servico nao devolveu o acesso. Confira o Client ID e se o endereco de retorno cadastrado e exatamente o mostrado na tela do Orion Nuvem (" + retorno + ").");
   return token;
 }
 
@@ -204,7 +261,36 @@ async function subirDropbox(token, fileInfo, arquivo) {
   throw new Error("Dropbox nao criou o link compartilhado.");
 }
 
+// C-F2 (decisao segura): limites do envio simples de cada API, conferidos
+// ANTES de pedir login ou subir qualquer byte. Drive multipart: 5 MB na
+// API; OneDrive PUT simples: 4 MB; usamos 4 MB com margem nos dois.
+// Dropbox envio unico: 150 MB. Acima do limite, o caminho e a pasta
+// sincronizada (sem esse limite), nao uma tentativa condenada a falhar.
+const LIMITE_OAUTH_BYTES = {
+  drive: 4 * 1024 * 1024,
+  onedrive: 4 * 1024 * 1024,
+  dropbox: 150 * 1024 * 1024,
+};
+function conferirLimiteOAuth(cfg, fileInfo, arquivo) {
+  const limite = LIMITE_OAUTH_BYTES[cfg.servico];
+  if (!limite) return;
+  const tamanho = (arquivo && typeof arquivo.size === "number")
+    ? arquivo.size
+    : (fileInfo && typeof fileInfo.size === "number" ? fileInfo.size : null);
+  if (tamanho !== null && tamanho > limite) {
+    const nome = (SERVICOS[cfg.servico] || {}).nome || cfg.servico;
+    const mb = (tamanho / (1024 * 1024)).toFixed(1).replace(".", ",");
+    const limiteMb = Math.round(limite / (1024 * 1024));
+    throw new Error("Orion Nuvem: este arquivo tem " + mb + " MB e o modo " +
+      "OAuth do " + nome + " so aceita ate " + limiteMb + " MB (limite da " +
+      "API do servico). Nada foi enviado e nenhum login foi pedido. Para " +
+      "anexo grande, use o modo pasta sincronizada (sem senha) em " +
+      "Configuracoes > Composicao > Anexos > Orion Nuvem.");
+  }
+}
+
 async function enviarOAuth(cfg, fileInfo, arquivo) {
+  conferirLimiteOAuth(cfg, fileInfo, arquivo);
   const token = await tokenOAuth(cfg);
   let url;
   if (cfg.servico === "drive") url = await subirDrive(token, fileInfo, arquivo);
@@ -222,6 +308,16 @@ async function enviarOAuth(cfg, fileInfo, arquivo) {
     },
   };
 }
+
+// C-P3: a tela de gerenciamento nao tem a API identity; quem publica o
+// endereco de retorno OAuth no storage para ela mostrar (copiavel) e este
+// fundo. Sem isso, o passo a passo era um beco sem saida.
+try {
+  const retorno = messenger.identity.getRedirectURL();
+  if (retorno) {
+    messenger.storage.local.set({ enderecoRetornoOAuth: retorno });
+  }
+} catch (e) { /* tela mostra instrucao de reabrir se faltar */ }
 
 // ---------- eventos do Filelink ----------
 messenger.cloudFile.onFileUpload.addListener(async (account, fileInfo, arquivo) => {

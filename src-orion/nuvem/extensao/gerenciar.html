@@ -30,28 +30,44 @@ coloca só o link na mensagem.</p>
 <label for="modo">Como conectar</label>
 <select id="modo">
   <option value="pasta">Pasta sincronizada do aplicativo (sem senha) — recomendado</option>
-  <option value="oauth">OAuth pela API oficial (Drive, OneDrive, Dropbox) — link automático</option>
+  <option value="oauth">OAuth pela API oficial (Drive, OneDrive, Dropbox) — link automático, arquivo pequeno</option>
 </select>
 
 <div id="bloco-pasta">
-  <label for="pasta">Pasta sincronizada no seu PC</label>
-  <input id="pasta" type="text" placeholder="Ex.: C:\Users\voce\OneDrive">
-  <p class="dica">O arquivo vai para a subpasta "Orion Email - Anexos" dentro dela e o
-  aplicativo do serviço sobe sozinho. Rode uma vez o
-  <b>"Configurar Orion Nuvem.bat"</b> da pasta do Orion Email: ele detecta as
-  pastas instaladas, cria a subpasta e instala o ajudante local.</p>
-  <label for="linkPasta">Link da pasta compartilhada (opcional)</label>
+  <label for="pasta">Pasta sincronizada no seu PC (detectada sozinha)</label>
+  <select id="pasta"><option value="">Nenhuma pasta detectada ainda</option></select>
+  <button id="detectar" type="button">Detectar minhas pastas automaticamente</button>
+  <p class="dica">Você não precisa digitar caminho nenhum: o botão acima procura
+  as pastas do OneDrive, Google Drive, Dropbox, MEGA, pCloud e Proton Drive
+  já instaladas. Se achar mais de uma, escolha na lista com um clique.
+  O arquivo vai para a subpasta "Orion Email - Anexos" dentro dela e o
+  aplicativo do serviço sobe sozinho.</p>
+  <label for="linkPasta">Link da pasta compartilhada (obrigatório neste modo)</label>
   <input id="linkPasta" type="text" placeholder="Cole o link de compartilhamento da pasta Orion Email - Anexos">
   <p class="dica">Pasta sincronizada não gera link sozinha. Compartilhe a pasta
-  "Orion Email - Anexos" no site do serviço e cole o link aqui: é ele que vai
-  nas mensagens. Para link automático de cada arquivo, use o modo OAuth.</p>
+  "Orion Email - Anexos" no site do serviço como "qualquer pessoa com o link
+  pode ver" e cole o link aqui: é ele que vai nas mensagens. Sem esse link, o
+  Orion bloqueia o anexo grande com aviso — nunca manda link que não abre.</p>
 </div>
 
 <div id="bloco-oauth" hidden>
+  <p class="dica"><b>Limite honesto:</b> no modo OAuth, Google Drive e OneDrive
+  só aceitam arquivo de até <b>4 MB</b> e o Dropbox até <b>150 MB</b> (limite da
+  API de cada serviço). Anexo grande de verdade vai pelo modo
+  <b>pasta sincronizada</b> (sem senha, sem esse limite) — é o recomendado.
+  Acima do limite, o Orion avisa antes de tentar e não pede login à toa.</p>
+  <label for="enderecoRetorno">Endereço de retorno para cadastrar no serviço (copie daqui)</label>
+  <input id="enderecoRetorno" type="text" readonly placeholder="Carregando...">
+  <button id="copiar-retorno" type="button">Copiar endereço de retorno</button>
+  <p class="dica">Ao criar seu aplicativo no serviço, cadastre exatamente este
+  endereço como URI de redirecionamento. No Microsoft Azure, marque também
+  "Tokens de acesso (usados para fluxos implícitos)" em Autenticação, senão o
+  login é recusado. Passo a passo completo na página do projeto:
+  github.com/Munhrar/orion-email (arquivo docs/nuvem.md).</p>
   <label for="clientId">Seu Client ID (grátis, criado por você)</label>
   <input id="clientId" type="text" placeholder="Cole o Client ID do seu aplicativo">
   <p class="dica">Nenhuma senha passa pelo Orion: o login é na página oficial do
-  serviço. Passo a passo para criar o Client ID em <b>docs/nuvem.md</b> do projeto.
+  serviço e pode ser pedido a cada envio (o Orion não guarda seu token).
   MEGA, pCloud e Proton Drive não têm esse modo: use a pasta sincronizada.</p>
 </div>
 

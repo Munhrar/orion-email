@@ -5,19 +5,37 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Zip de push: cancelar o anterior e desejavel (so o ultimo importa).
+concurrency:
+  group: build-orion-email-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pacote-projeto:
     runs-on: ubuntu-latest
+    # A1: soma dos tetos das etapas = 10 < 15 do job
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
       - name: Empacotar projeto Orion Email
+        timeout-minutes: 5
         run: |
           mkdir -p dist
-          zip -r dist/orion-email-projeto.zip README.md docs src-orion assets
+          zip -r dist/orion-email-projeto.zip README.md docs src-orion assets scripts installer tests .github
       - uses: actions/upload-artifact@v4
+        timeout-minutes: 3
         with:
           name: orion-email-projeto
           path: dist/orion-email-projeto.zip
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
 
   # Build completo do cliente (fork Betterbird/Thunderbird ESR):
   # etapa seguinte — clonar a base ESR, aplicar patches do Orion
