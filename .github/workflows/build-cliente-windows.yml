@@ -274,9 +274,9 @@ jobs:
           cd /d/b/mozilla-esr153 || exit 0
           ./mach package || echo "mach package falhou; reserva dist/bin limpo"
           echo "=== dist (topo) ==="; ls -la obj-x86_64-pc-windows-msvc/dist || true
-          OMNI=$(find obj-x86_64-pc-windows-msvc/dist -name omni.ja -not -path "*/dist/bin/*" | head -n1 || true)
+          OMNI=$(find obj-x86_64-pc-windows-msvc/dist -name 'omni.ja' | grep -v '/dist/bin/' | head -n1 || true)
           echo "omni.ja do staging: $OMNI"
-          if [ -n "$OMNI" ]; then dirname "$OMNI" > /d/b/staging-orion.txt; cat /d/b/staging-orion.txt; fi
+          if [ -n "$OMNI" ]; then echo "D:/b/mozilla-esr153/$(dirname "$OMNI")" > /d/b/staging-orion.txt; cat /d/b/staging-orion.txt; ls "$(dirname "$OMNI")" | head -30; fi
       - name: Empacotar (instalador Orion pt-BR obrigatorio; plano B portatil)
         shell: pwsh
         run: |
@@ -296,6 +296,7 @@ jobs:
           $binFinal = $bin
           if (Test-Path "D:\b\staging-orion.txt") {
             $stage = (Get-Content "D:\b\staging-orion.txt" -Raw).Trim() -replace "/", "\"
+            Write-Host "Staging lido: $stage"
             if (Test-Path (Join-Path $stage "orion-email.exe")) {
               foreach ($pasta in @("distribution","orion-interno","defaults")) {
                 $origem = Join-Path $bin $pasta
@@ -306,8 +307,9 @@ jobs:
                 }
               }
               Copy-Item -Force (Join-Path $bin "orion-version.txt") $stage
+              Copy-Item -Force (Join-Path $bin "orion-email.ico") $stage -ErrorAction SilentlyContinue
               $binFinal = $stage; Write-Host "Usando staging mach package: $stage"
-            }
+            } else { throw "Staging sem orion-email.exe: $stage - nao publicar" }
           }
           if (-not (Test-Path (Join-Path $binFinal "orion-email.exe"))) { throw "orion-email.exe ausente no pacote final $binFinal" }
           foreach ($ruim in @("betterbird.exe","thunderbird.exe")) { if (Test-Path (Join-Path $binFinal $ruim)) { throw "$ruim presente no pacote final - identidade errada" } }
