@@ -4,14 +4,30 @@ def aplicar_identidade_binario(raiz="."):
     import os,re as _re
     Q=chr(34);A=chr(39)
     def _ler(fp):
-        # UTF-16 (com BOM) nao pode escapar da troca nem da conferencia
-        # (B-P3): decodifica, troca no texto e regrava na mesma codificacao.
+        # Arquivos de texto conhecidos (moz.configure, moz.build, .sh,
+        # .js...): UTF-16 nao escapa (B-P3), mas decode estrito sem
+        # rede quebra em binario misto (run 24). Aqui a falha e
+        # fechada E nomeia o arquivo, nunca traceback mudo.
         d=open(fp,"rb").read()
-        if d[:2] in (b"\xff\xfe",b"\xfe\xff"):
-            return d.decode("utf-16"),"utf-16"
-        if b"\x00" in d and _re.search(rb"(?:[ -~]\x00){8,}|(?:\x00[ -~]){8,}",d):
-            enc="utf-16-le" if d[1:2]==b"\x00" else "utf-16-be"
-            return d.decode(enc),enc
+        try:
+            if d[:2] in (b"\xff\xfe",b"\xfe\xff"):
+                return d.decode("utf-16"),"utf-16"
+            if b"\x00" in d:
+                # BE lido como LE (deslocado) vira CJK "plausivel": a
+                # codificacao certa e a de maior pontuacao ASCII.
+                cands=[]
+                for enc,padrao in (("utf-16-le",rb"(?:[ -~]\x00){8,}"),("utf-16-be",rb"(?:\x00[ -~]){8,}")):
+                    if len(d)%2 or not _re.search(padrao,d): continue
+                    try: t=d.decode(enc)
+                    except UnicodeDecodeError: continue
+                    if "\x00" in t: continue
+                    bons=sum(1 for c in t if c in "\t\r\n" or " "<=c<="~" or c>="\xa0")
+                    ascii_=sum(1 for c in t if c in "\t\r\n" or " "<=c<="~")
+                    if bons>=len(t)*0.95 and ascii_>=len(t)*0.5: cands.append((ascii_,t,enc))
+                if not cands: raise SystemExit("ERRO: conteudo binario onde se esperava texto: "+fp)
+                cands.sort(reverse=True); return cands[0][1],cands[0][2]
+        except UnicodeDecodeError as e:
+            raise SystemExit(f"ERRO: codificacao ilegivel em {fp}: {e}")
         return d.decode("utf-8",errors="ignore"),"utf-8"
     def troca(rel,pares):
         fp=os.path.join(raiz,rel)
@@ -198,34 +214,100 @@ def trocar_nomes_bytes(dados):
         dados = dados.replace(b"\x00ORIONPROTEGIDO%d\x00" % i, valor)
     return dados
 
+def _utf16_plausivel(texto):
+    """Texto UTF-16 real: quase tudo imprimivel/comum, sem NUL embutido
+    nem enxurrada de controle. Binario misto com trechos ASCII+NUL
+    decodifica 'quase' e cai aqui ou no decode estrito (run 24)."""
+    if not texto or "\x00" in texto:
+        return False
+    bons = sum(1 for c in texto
+               if c in "\t\r\n" or " " <= c <= "~" or c >= "\xa0")
+    return bons >= len(texto) * 0.95
+
 def _decodificar(dados, caminho):
-    """(bytes utf-8, codificacao original). UTF-16 nao escapa (B-P3);
-    binario com NUL que nao e UTF-16 falha fechado em vez de corromper."""
+    """(bytes utf-8, codificacao original). UTF-16 real nao escapa
+    (B-P3): decodifica, troca e regrava na mesma codificacao.
+    Binario misto/desconhecido e classificado "binario" e NUNCA
+    decodificado estrito nem reescrito (run 24: heuristica de NUL
+    classificou binario misto como UTF-16 e o decode quebrou depois
+    de 52 min de download, sem nomear o arquivo). BOM e sinal forte
+    de texto: UTF-16 com BOM corrompido falha fechado nomeando o
+    arquivo, em vez de virar binario silencioso."""
     if dados[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return dados.decode("utf-16").encode("utf-8"), "utf-16"
+        enc = "utf-16-le" if dados[:2] == b"\xff\xfe" else "utf-16-be"
+        try:
+            texto = dados[2:].decode(enc)
+        except UnicodeDecodeError as e:
+            raise SystemExit(f"ERRO: UTF-16 com BOM ilegivel em {caminho}: {e}")
+        if not _utf16_plausivel(texto):
+            raise SystemExit("ERRO: UTF-16 com BOM mas conteudo nao e "
+                             "texto plausivel (falha fechada): " + caminho)
+        return texto.encode("utf-8"), enc + "-bom"
     if b"\x00" in dados:
-        if re.search(rb"(?:[ -~]\x00){8,}", dados) and dados[1:2] == b"\x00":
-            return dados.decode("utf-16-le").encode("utf-8"), "utf-16-le"
-        if re.search(rb"(?:\x00[ -~]){8,}", dados) and dados[0:1] == b"\x00":
-            return dados.decode("utf-16-be").encode("utf-8"), "utf-16-be"
-        raise SystemExit("ERRO: arquivo binario/UTF-16 nao reconhecido, "
-                         "troca nao aplicada (falha fechada): " + caminho)
+        # Sem BOM: so e UTF-16 se o arquivo INTEIRO for plausivel,
+        # nao um trecho ASCII+NUL no meio de binario. BE lido como LE
+        # deslocado vira CJK "plausivel", entao vence a codificacao
+        # de maior pontuacao ASCII; sem confianca, e binario.
+        candidatos = []
+        for enc, padrao in (("utf-16-le", rb"(?:[ -~]\x00){8,}"),
+                            ("utf-16-be", rb"(?:\x00[ -~]){8,}")):
+            if len(dados) % 2 or not re.search(padrao, dados):
+                continue
+            try:
+                texto = dados.decode(enc)
+            except UnicodeDecodeError:
+                continue  # surrogate ilegal etc.: nao e texto UTF-16
+            if not _utf16_plausivel(texto):
+                continue
+            ascii_ = sum(1 for c in texto if c in "\t\r\n" or " " <= c <= "~")
+            if ascii_ >= len(texto) * 0.5:
+                candidatos.append((ascii_, texto, enc))
+        if candidatos:
+            candidatos.sort(reverse=True)
+            return candidatos[0][1].encode("utf-8"), candidatos[0][2]
+        return dados, "binario"
+    try:
+        dados.decode("utf-8")
+    except UnicodeDecodeError:
+        return dados, "binario"  # ex.: latin-1/binario sem NUL
     return dados, "utf-8"
 
 def trocar_nomes_arquivo(caminho):
     with open(caminho, "rb") as f:
         dados = f.read()
     texto, enc = _decodificar(dados, caminho)
+    if enc == "binario":
+        # Sem troca de bytes em binario (desloca/corrompe). Nome antigo
+        # dentro dele continua barrado pela conferencia final, que
+        # procura tambem em binario (ler_texto).
+        print("binario preservado (sem troca):", caminho)
+        return False
     novo_texto = trocar_nomes_bytes(texto)
     if novo_texto != texto:
+        if enc == "utf-8":
+            saida = novo_texto
+        elif enc.endswith("-bom"):
+            bom = b"\xff\xfe" if enc.startswith("utf-16-le") else b"\xfe\xff"
+            saida = bom + novo_texto.decode("utf-8").encode(enc[:-4])
+        else:
+            saida = novo_texto.decode("utf-8").encode(enc)
         with open(caminho, "wb") as f:
-            f.write(novo_texto.decode("utf-8").encode(enc) if enc != "utf-8" else novo_texto)
+            f.write(saida)
         return True
     return False
 
 def ler_texto(caminho):
     with open(caminho, "rb") as f:
-        texto, _enc = _decodificar(f.read(), caminho)
+        dados = f.read()
+    texto, enc = _decodificar(dados, caminho)
+    if enc == "binario":
+        # Conferencia falha fechada tambem em binario: nome antigo em
+        # ASCII ou UTF-16 dentro dele aparece para a trava.
+        return "\n".join((
+            dados.decode("utf-8", errors="ignore"),
+            dados.decode("utf-16-le", errors="ignore"),
+            dados.decode("utf-16-be", errors="ignore"),
+        ))
     return texto.decode("utf-8", errors="ignore")
 
 TAMANHOS_ICONE = (16, 24, 32, 48, 64, 128, 256, 512)
@@ -272,7 +354,8 @@ for raiz, dirs, arquivos in os.walk(destino):
             if icone:
                 shutil.copyfile(icone, caminho)
             continue
-        if baixo.endswith((".icns", ".bmp", ".jpg", ".jpeg", ".gif", ".webp")):
+        if baixo.endswith((".icns", ".bmp", ".jpg", ".jpeg", ".gif", ".webp",
+                           ".dll", ".exe", ".bin", ".dat", ".xpt", ".res", ".mo")):
             # Binario de imagem: trocar bytes desloca/corrompe (menor 5);
             # substituir a imagem em si fica registrado como adiado.
             continue
@@ -297,7 +380,7 @@ for raiz, dirs, arquivos in os.walk(destino, topdown=False):
 # "Email". Aspas obrigatorias (defeito achado pela guarda rapida 31/12).
 _conf_sh = os.path.join(destino, "configure.sh")
 if os.path.isfile(_conf_sh):
-    _c = open(_conf_sh, encoding="utf-8", errors="ignore").read()
+    _c = ler_texto(_conf_sh)
     _c = re.sub(r"(?m)^MOZ_APP_DISPLAYNAME=Orion Email$", 'MOZ_APP_DISPLAYNAME="Orion Email"', _c)
     open(_conf_sh, "w", encoding="utf-8").write(_c)
 
@@ -305,7 +388,7 @@ if os.path.isfile(_conf_sh):
 conf = ""
 for nome in os.listdir(destino):
     if nome.startswith("configure"):
-        conf = open(os.path.join(destino, nome), encoding="utf-8", errors="ignore").read()
+        conf = ler_texto(os.path.join(destino, nome))
 print("=== branding/orion ===")
 print("\n".join(sorted(os.listdir(destino))))
 if "Orion Email" not in conf:
@@ -388,7 +471,7 @@ print("OK: LOCALE_RELATIVEDIR aponta para mail/branding/orion/locales")
 # e as travas/conferencias acima continuam iguais, sem afrouxar.
 _mozbuild = os.path.join(destino, "moz.build")
 if os.path.isfile(_mozbuild):
-    _t = open(_mozbuild, encoding="utf-8", errors="ignore").read()
+    _t = ler_texto(_mozbuild)
     _t = _t.replace("OrionEmailBranding", "ThunderbirdBranding")
     open(_mozbuild, "w", encoding="utf-8").write(_t)
 for _renomeado, _fixo in (("pref/orion-email-branding.js", "pref/thunderbird-branding.js"),
@@ -403,8 +486,7 @@ for _renomeado, _fixo in (("pref/orion-email-branding.js", "pref/thunderbird-bra
 _faltando = [r for r in ("moz.build", "pref/thunderbird-branding.js",
                          "thunderbird.VisualElementsManifest.xml")
              if not os.path.isfile(os.path.join(destino, *r.split("/")))]
-if _faltando or "ThunderbirdBranding()" not in open(
-        _mozbuild, encoding="utf-8", errors="ignore").read():
+if _faltando or "ThunderbirdBranding()" not in ler_texto(_mozbuild):
     sys.exit("ERRO: nomes internos fixos do branding ausentes: "
              + ", ".join(_faltando))
 print("OK: nomes internos fixos da base preservados (moz.build/pref/manifest)")

@@ -42,15 +42,34 @@ def falhar(msg):
 
 
 def decodificar(dados):
-    """UTF-16 nao e ponto cego da guarda (B-P3): BOM ou padrao NUL
-    decodifica; o resto e utf-8 com ignore (binario de imagem)."""
+    """UTF-16 nao e ponto cego da guarda (B-P3): BOM ou texto UTF-16
+    plausivel decodifica. Binario misto/desconhecido (run 24) nao
+    quebra a guarda: procura nome antigo em ASCII e UTF-16 dentro
+    dele, falhando fechado se achar."""
     if dados[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return dados.decode("utf-16", errors="ignore")
     if b"\x00" in dados:
-        if re.search(rb"(?:[ -~]\x00){8,}", dados) and dados[1:2] == b"\x00":
-            return dados.decode("utf-16-le", errors="ignore")
-        if re.search(rb"(?:\x00[ -~]){8,}", dados) and dados[0:1] == b"\x00":
-            return dados.decode("utf-16-be", errors="ignore")
+        candidatos = []
+        for enc, padrao in (("utf-16-le", rb"(?:[ -~]\x00){8,}"),
+                            ("utf-16-be", rb"(?:\x00[ -~]){8,}")):
+            if len(dados) % 2 or not re.search(padrao, dados):
+                continue
+            try:
+                texto = dados.decode(enc)
+            except UnicodeDecodeError:
+                continue
+            bons = sum(1 for c in texto
+                       if c in "\t\r\n" or " " <= c <= "~" or c >= "\xa0")
+            ascii_ = sum(1 for c in texto if c in "\t\r\n" or " " <= c <= "~")
+            if "\x00" not in texto and bons >= len(texto) * 0.95 \
+                    and ascii_ >= len(texto) * 0.5:
+                candidatos.append((ascii_, texto))
+        if candidatos:
+            candidatos.sort(reverse=True)
+            return candidatos[0][1]
+        return "\n".join((dados.decode("utf-8", "ignore"),
+                          dados.decode("utf-16-le", "ignore"),
+                          dados.decode("utf-16-be", "ignore")))
     return dados.decode("utf-8", "ignore")
 
 
@@ -247,6 +266,12 @@ def _quebrar(src, cenario):
         alvo = os.path.join(src, "comm/mail/branding/orion/injetado.ftl")
         with open(alvo, "w", encoding="utf-8") as f:
             f.write("-brand-full-name = Mozilla Orion Email\n")
+    elif cenario == "binario-nome-antigo":
+        # Nome antigo dentro de binario injetado DEPOIS da troca: a
+        # conferencia tem que enxergar e barrar (falha fechada).
+        alvo = os.path.join(src, "comm/mail/branding/orion/binario-nome.dat")
+        with open(alvo, "wb") as f:
+            f.write(b"\x7fELF" + "Betterbird".encode("utf-16-le") + bytes(range(256)))
     elif cenario == "png-largo":
         # Arte larga substituida pelo emblema quadrado (B-P5).
         alvo = os.path.join(src, "comm/mail/branding/orion/about-logo.png")
@@ -258,10 +283,72 @@ def _quebrar(src, cenario):
             f.write(falso)
 
 
+def _injetar_adversarial(src):
+    """Fixture adversarial de codificacao (run 24), injetada ANTES do
+    aplicar-orion em toda rodada do preflight: a classe de erro que
+    custou 52 min de download passa a custar segundos aqui.
+    Devolve {nome: hash} dos arquivos que tem que sair intactos."""
+    branding = os.path.join(src, "comm/mail/branding/betterbird")
+    # Binario misto: ASCII+NUL passa na heuristica UTF-16 sem BOM e o
+    # surrogate ilegal na posicao 5276-5277 quebrava o decode estrito.
+    misto = bytearray()
+    trecho = "recurso binario de branding padding ".encode("utf-16-le")
+    while len(misto) < 5276:
+        misto += trecho
+    misto = bytes(misto[:5276]) + b"\x00\xd8" + bytes(range(256)) * 4
+    arquivos = {
+        "binario-misto.dat": misto,
+        # Binario desconhecido sem NUL, UTF-8 invalido.
+        "desconhecido.bin": bytes([0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE,
+                                   0x80, 0x81, 0xC3, 0x28]) * 20,
+        # UTF-16 real com BOM, ja limpo: sai byte a byte igual.
+        "limpo-utf16.properties": "brand=Orion Email\n".encode("utf-16"),
+        # UTF-16 real sem BOM com nome antigo: troca preservando LE.
+        "texto-utf16.ftl": "-brand = Mozilla Thunderbird\n".encode("utf-16-le"),
+        # UTF-16-BE sem BOM: lido como LE deslocado vira CJK; a
+        # pontuacao ASCII tem que escolher BE e preservar.
+        "texto-utf16-be.ftl": "-brand = Thunderbird\n".encode("utf-16-be"),
+    }
+    hashes = {}
+    for nome, dados in arquivos.items():
+        with open(os.path.join(branding, nome), "wb") as f:
+            f.write(dados)
+        if not nome.startswith("texto-utf16"):
+            hashes[nome] = hashlib.sha256(dados).hexdigest()
+    return hashes
+
+
+def _conferir_adversarial(src, hashes):
+    erros = []
+    branding = os.path.join(src, "comm/mail/branding/orion")
+    for nome, esperado in hashes.items():
+        caminho = os.path.join(branding, nome)
+        if not os.path.isfile(caminho):
+            erros.append(f"adversarial sumiu: {nome}")
+            continue
+        with open(caminho, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() != esperado:
+                erros.append(f"adversarial alterado indevidamente: {nome}")
+    for nome, enc in (("texto-utf16.ftl", "utf-16-le"),
+                      ("texto-utf16-be.ftl", "utf-16-be")):
+        caminho = os.path.join(branding, nome)
+        if not os.path.isfile(caminho):
+            erros.append(f"adversarial sumiu: {nome}")
+            continue
+        with open(caminho, "rb") as f:
+            dados = f.read()
+        if dados[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            erros.append(f"{nome} ganhou BOM (codificacao mudou)")
+        elif dados.decode(enc, errors="ignore") != "-brand = Orion Email\n":
+            erros.append(f"{nome} nao trocou preservando {enc}")
+    return erros
+
+
 def preflight(quebrar=False):
     with tempfile.TemporaryDirectory(prefix="orion-preflight-") as tmp:
         src = os.path.join(tmp, "base153")
         shutil.copytree(FIXTURE, src)
+        hashes = _injetar_adversarial(src)
         if quebrar == "gecko":
             _quebrar(src, quebrar)
         r = rodar_aplicar(src)
@@ -270,7 +357,7 @@ def preflight(quebrar=False):
             return falhar("aplicar-orion.py nao passou na fixture")
         if quebrar and quebrar != "gecko":
             _quebrar(src, quebrar)
-        erros = conferir(src)
+        erros = conferir(src) + _conferir_adversarial(src, hashes)
         if erros:
             for e in erros:
                 print(" -", e)
@@ -289,7 +376,8 @@ def preflight(quebrar=False):
 
 def main():
     if "--teste-negativo" in sys.argv:
-        for cenario in ("gecko", "utf16", "mozilla-orion", "png-largo"):
+        for cenario in ("gecko", "utf16", "mozilla-orion", "png-largo",
+                        "binario-nome-antigo"):
             if preflight(quebrar=cenario) == 0:
                 print(f"TESTE NEGATIVO FALHOU: cenario {cenario} passou na guarda!")
                 return 1
