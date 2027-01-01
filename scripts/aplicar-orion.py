@@ -272,14 +272,33 @@ def _decodificar(dados, caminho):
         return dados, "binario"  # ex.: latin-1/binario sem NUL
     return dados, "utf-8"
 
+# Extensoes de texto conhecidas da arvore de branding/locale/instalador.
+# Arquivo com uma delas NUNCA e preservado em silencio como "binario":
+# foi assim que o brand.ftl da run 25 saiu da copia sem troca e a guarda
+# barrou depois do download (texto em latin-1/UTF-8 invalido cai em
+# "binario" no _decodificar). Nesses, a troca e nos bytes crus, que
+# preserva a codificacao original seja ela qual for.
+EXT_TEXTO = (".ftl", ".properties", ".dtd", ".js", ".mjs", ".json",
+             ".xml", ".svg", ".sh", ".in", ".build", ".configure",
+             ".mn", ".yaml", ".yml", ".txt", ".css", ".html", ".xhtml",
+             ".nsi", ".nsh")
+
 def trocar_nomes_arquivo(caminho):
     with open(caminho, "rb") as f:
         dados = f.read()
     texto, enc = _decodificar(dados, caminho)
     if enc == "binario":
-        # Sem troca de bytes em binario (desloca/corrompe). Nome antigo
-        # dentro dele continua barrado pela conferencia final, que
-        # procura tambem em binario (ler_texto).
+        if caminho.lower().endswith(EXT_TEXTO):
+            novo = trocar_nomes_bytes(dados)
+            if novo != dados:
+                with open(caminho, "wb") as f:
+                    f.write(novo)
+                print("texto nao-UTF8 trocado nos bytes crus:", caminho)
+                return True
+            return False
+        # Sem troca de bytes em binario de verdade (desloca/corrompe).
+        # Nome antigo dentro dele continua barrado pela conferencia
+        # final, que procura tambem em binario (ler_texto).
         print("binario preservado (sem troca):", caminho)
         return False
     novo_texto = trocar_nomes_bytes(texto)
@@ -369,7 +388,14 @@ for raiz, dirs, arquivos in os.walk(destino, topdown=False):
         if nome in FIXOS:
             continue
         if "betterbird" in nome.lower() or "thunderbird" in nome.lower():
-            novo_nome = re.sub(r"betterbird|thunderbird", "orion-email", nome, flags=re.I)
+            # ID pontuado: segmento capitalizado vira OrionEmail, sem
+            # espaco e igual ao conteudo (eu.orion-email.OrionEmail.*);
+            # a troca generica gerava eu.orion-email.orion-email.*,
+            # nome de arquivo divergente do ID interno.
+            novo_nome = re.sub(r"(?<=\.)(?:Betterbird|Thunderbird)(?=\.)",
+                               "OrionEmail", nome)
+            novo_nome = re.sub(r"betterbird|thunderbird", "orion-email",
+                               novo_nome, flags=re.I)
             de, para = os.path.join(raiz, nome), os.path.join(raiz, novo_nome)
             if os.path.exists(para):
                 sys.exit(f"ERRO: colisao de renomeacao {de} -> {para} ja existe; nada sobrescrito")
@@ -424,6 +450,60 @@ for caminho in alvos:
     if trocar_nomes_arquivo(caminho):
         trocados += 1
 print(f"Textos de locale/instalador com nome Orion: {trocados} arquivos")
+
+# Termos de marca de TODO locale do branding, reescritos explicitamente
+# (run 25): a troca generica nao basta como unica linha de defesa --
+# variante declinada em expressao Fluent multilinha, valor com simbolo
+# ou arquivo nao-UTF8 escapava e a guarda barrava depois do download.
+# Aqui cada termo conhecido sai com valor Orion, bloco inteiro, nos
+# bytes crus (preserva codificacao); o resto do arquivo ja passou pela
+# troca generica acima. Identificador interno upstream nao e termo de
+# marca e nao entra aqui.
+_TERMOS_FTL = (b"brand-shorter-name", b"brand-short-name",
+               b"brand-full-name", b"brand-product-name")
+def _reescrever_brand(caminho):
+    with open(caminho, "rb") as f:
+        dados = f.read()
+    original = dados
+    if caminho.lower().endswith(".ftl"):
+        for termo in _TERMOS_FTL:
+            # Bloco Fluent inteiro: linha do termo + continuacoes
+            # indentadas (expressao de selecao/declinacao multilinha).
+            dados = re.sub(rb"(?m)^-" + termo + rb"[ \t]*=.*(?:\n[ \t]+.*)*",
+                           b"-" + termo + b" = Orion Email", dados)
+        dados = re.sub(rb"(?m)^-vendor-short-name[ \t]*=.*(?:\n[ \t]+.*)*",
+                       b"-vendor-short-name = Orion", dados)
+    elif caminho.lower().endswith(".properties"):
+        for chave in (b"brandShortName", b"brandShorterName",
+                      b"brandFullName", b"brandProductName"):
+            dados = re.sub(rb"(?m)^" + chave + rb"[ \t]*=.*$",
+                           chave + b"=Orion Email", dados)
+        dados = re.sub(rb"(?m)^vendorShortName[ \t]*=.*$",
+                       b"vendorShortName=Orion", dados)
+    elif caminho.lower().endswith(".dtd"):
+        for entidade in (b"brandShortName", b"brandShorterName",
+                         b"brandFullName", b"brandProductName"):
+            dados = re.sub(rb"(<!ENTITY[ \t]+" + entidade + rb"[ \t]+\")[^\"]*(\">)",
+                           rb"\g<1>Orion Email\g<2>", dados)
+        dados = re.sub(rb"(<!ENTITY[ \t]+vendorShortName[ \t]+\")[^\"]*(\">)",
+                       rb"\g<1>Orion\g<2>", dados)
+    if dados != original:
+        with open(caminho, "wb") as f:
+            f.write(dados)
+        return True
+    return False
+
+_locales_branding = sorted(glob.glob(os.path.join(
+    destino, "locales", "*", "brand.*")))
+_locales_branding = [c for c in _locales_branding
+                     if c.lower().endswith((".ftl", ".properties", ".dtd"))]
+if not _locales_branding:
+    sys.exit("ERRO: nenhum brand.ftl/properties/dtd de locale no branding "
+             "(falha fechada, run 25)")
+for _caminho in _locales_branding:
+    _reescrever_brand(_caminho)
+print("Termos de marca reescritos em", len(_locales_branding),
+      "arquivo(s) de locale do branding")
 
 # Conferencia dura: nenhum dos dois nomes da base nos textos visiveis
 # (UTF-16 decodificado, B-P3), fora das excecoes classificadas:

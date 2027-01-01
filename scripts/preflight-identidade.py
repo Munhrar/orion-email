@@ -150,11 +150,43 @@ def conferir(src):
         "comm/mail/branding/orion/thunderbird.VisualElementsManifest.xml",
         "comm/mail/branding/orion/locales/Makefile.in",
         "comm/mail/branding/orion/locales/en-US/brand.ftl",
+        "comm/mail/branding/orion/eu.orion-email.OrionEmail.appdata.xml",
+        "comm/mail/branding/orion/branding.nsi",
+        "comm/mail/branding/orion/content/aboutDialog.css",
     ):
         texto(rel)
     locales = texto("comm/mail/branding/orion/locales/Makefile.in")
     if "LOCALE_RELATIVEDIR=mail/branding/orion/locales" not in locales:
         erros.append("LOCALE_RELATIVEDIR nao aponta para branding/orion/locales")
+
+    # 2b. Termos de marca de TODO locale do branding (run 25): a fixture
+    #     tem a arvore realista (en-US/pt-BR/de/es-ES, declinacao
+    #     multilinha e arquivo latin-1); cada brand.ftl/properties/dtd
+    #     tem que sair com Orion, sem nome antigo nem bloco orfao.
+    import glob as _glob
+    brand_locales = sorted(_glob.glob(os.path.join(
+        src, "comm/mail/branding/orion/locales/*/brand.*")))
+    brand_locales = [c for c in brand_locales
+                     if c.lower().endswith((".ftl", ".properties", ".dtd"))]
+    if len(brand_locales) < 4:
+        erros.append(f"fixture de locales do branding incompleta: "
+                     f"{len(brand_locales)} arquivo(s) brand.*")
+    for caminho in brand_locales:
+        rel = os.path.relpath(caminho, src)
+        with open(caminho, "rb") as f:
+            conteudo = limpar_excecoes(decodificar(f.read()))
+        if re.search(r"betterbird|thunderbird", conteudo, re.I):
+            erros.append(f"nome antigo em termo de marca: {rel}")
+        if caminho.lower().endswith(".ftl"):
+            for termo in ("brand-shorter-name", "brand-short-name",
+                          "brand-full-name", "brand-product-name"):
+                if not re.search(r"(?m)^-" + termo + r"\s*=\s*Orion Email\s*$",
+                                 conteudo):
+                    erros.append(f"-{termo} nao e Orion Email em {rel}")
+        if caminho.lower().endswith(".properties"):
+            for chave in ("brandShortName", "brandShorterName", "brandFullName"):
+                if not re.search(r"(?m)^" + chave + r"=Orion Email\s*$", conteudo):
+                    erros.append(f"{chave} nao e Orion Email em {rel}")
 
     # 3. Nome do executavel/pacote nos lugares certos.
     for rel in ("comm/mail/installer/Makefile.in",
@@ -272,6 +304,12 @@ def _quebrar(src, cenario):
         alvo = os.path.join(src, "comm/mail/branding/orion/binario-nome.dat")
         with open(alvo, "wb") as f:
             f.write(b"\x7fELF" + "Betterbird".encode("utf-16-le") + bytes(range(256)))
+    elif cenario == "brand-locale-antigo":
+        # Nome antigo reinjetado num locale DEPOIS da troca (run 25):
+        # a conferencia por locale tem que barrar nomeando o arquivo.
+        alvo = os.path.join(src, "comm/mail/branding/orion/locales/pt-BR/brand.ftl")
+        with open(alvo, "a", encoding="utf-8") as f:
+            f.write("-brand-short-name = Betterbird\n")
     elif cenario == "png-largo":
         # Arte larga substituida pelo emblema quadrado (B-P5).
         alvo = os.path.join(src, "comm/mail/branding/orion/about-logo.png")
@@ -377,7 +415,7 @@ def preflight(quebrar=False):
 def main():
     if "--teste-negativo" in sys.argv:
         for cenario in ("gecko", "utf16", "mozilla-orion", "png-largo",
-                        "binario-nome-antigo"):
+                        "binario-nome-antigo", "brand-locale-antigo"):
             if preflight(quebrar=cenario) == 0:
                 print(f"TESTE NEGATIVO FALHOU: cenario {cenario} passou na guarda!")
                 return 1

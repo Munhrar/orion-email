@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>eu.betterbird.Betterbird</id>
+  <name>Betterbird</name>
+  <summary>Betterbird email client</summary>
+  <url type="homepage">https://www.betterbird.eu/</url>
+</component>
