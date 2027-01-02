@@ -366,6 +366,14 @@ for raiz, dirs, arquivos in os.walk(destino):
     for nome in arquivos:
         caminho = os.path.join(raiz, nome)
         baixo = nome.lower()
+        if baixo in ("dsstore", ".ds_store"):
+            # Lixo de metadado do macOS (Finder), nao e produto: fora
+            # da copia. Preservar como binario e depois reprovar na
+            # conferencia final foi a contradicao da run 26. A guarda
+            # continua barrando nome antigo em qualquer outro binario.
+            os.remove(caminho)
+            print("lixo de metadado removido:", caminho)
+            continue
         if baixo.endswith(".ico"):
             shutil.copyfile(os.path.join(ICONES, "orion.ico"), caminho); continue
         if baixo.endswith(".png"):

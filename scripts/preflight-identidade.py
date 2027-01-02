@@ -346,12 +346,17 @@ def _injetar_adversarial(src):
         # UTF-16-BE sem BOM: lido como LE deslocado vira CJK; a
         # pontuacao ASCII tem que escolher BE e preservar.
         "texto-utf16-be.ftl": "-brand = Thunderbird\n".encode("utf-16-be"),
+        # Lixo de metadado do macOS na arvore de branding (run 26):
+        # binario com o nome antigo dentro; nao e produto, tem que
+        # sair na copia em vez de preservar e depois reprovar.
+        "dsstore": b"\x00\x01Betterbird\x00" + bytes(range(256)),
+        ".DS_Store": b"\x00\x01Thunderbird\x00" + bytes(range(256)),
     }
     hashes = {}
     for nome, dados in arquivos.items():
         with open(os.path.join(branding, nome), "wb") as f:
             f.write(dados)
-        if not nome.startswith("texto-utf16"):
+        if not nome.startswith("texto-utf16") and nome.lower() not in ("dsstore", ".ds_store"):
             hashes[nome] = hashlib.sha256(dados).hexdigest()
     return hashes
 
@@ -367,6 +372,9 @@ def _conferir_adversarial(src, hashes):
         with open(caminho, "rb") as f:
             if hashlib.sha256(f.read()).hexdigest() != esperado:
                 erros.append(f"adversarial alterado indevidamente: {nome}")
+    for nome in ("dsstore", ".DS_Store"):
+        if os.path.exists(os.path.join(branding, nome)):
+            erros.append(f"lixo de metadado nao removido: {nome}")
     for nome, enc in (("texto-utf16.ftl", "utf-16-le"),
                       ("texto-utf16-be.ftl", "utf-16-be")):
         caminho = os.path.join(branding, nome)
